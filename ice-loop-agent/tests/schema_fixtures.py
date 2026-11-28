@@ -1,8 +1,15 @@
 """Explicit synthetic old stores for migration acceptance; never use on user data."""
 def downgrade_to_19(db):
     version=db.execute('PRAGMA user_version').fetchone()[0]
-    if version!=30:
+    if version!=33:
         raise AssertionError('Synthetic schema fixture must be reviewed when latest schema changes')
+    db.execute('DROP TABLE platform_field_tests')
+    db.execute('DELETE FROM schema_migrations WHERE version=33')
+    db.execute('DROP TABLE platform_proposals')
+    db.execute('DELETE FROM schema_migrations WHERE version=32')
+    for table in ('platform_publications', 'platform_deliveries', 'platform_drafts', 'channel_accounts'):
+        db.execute(f'DROP TABLE {table}')
+    db.execute('DELETE FROM schema_migrations WHERE version=31')
     db.execute('DROP TABLE wechat_draft_groups')
     db.execute('DELETE FROM schema_migrations WHERE version=30')
     for table in ('wechat_operations', 'wechat_drafts', 'wechat_assets', 'wechat_config'):

@@ -1,9 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {siteFor,allowedURL,partition,bounds}=require('../browser.cjs');
+const {siteFor,channelFor,allowedURL,partition,bounds}=require('../browser.cjs');
 test('embedded sites are fixed HTTPS entry points',()=>{
   assert.equal(siteFor('tapnow').url,'https://app.tapnow.media/home');
   assert.equal(siteFor('wechat').url,'https://mp.weixin.qq.com/');
   assert.equal(siteFor('web').url,'about:blank','通用网页会话从空白页开始');
+  assert.equal(siteFor('xiaohongshu').url,'https://creator.xiaohongshu.com/publish/publish');
+  assert.equal(siteFor('douyin').url,'https://creator.douyin.com/creator-micro/content/upload');
   assert.throws(()=>siteFor('__proto__'));assert.throws(()=>siteFor('unknown'));
 });
 test('remote navigation cannot load local files or privileged app pages',()=>{
@@ -17,6 +19,16 @@ test('site and publication cookies use distinct durable partitions',()=>{
   assert.notEqual(partition('账号A','tapnow'),partition('账号A','wechat'));
   assert.notEqual(partition('账号A','web'),partition('账号B','web'),'通用网页会话也按公众号隔离');
   assert.notEqual(partition('账号A','web'),partition('账号A','wechat'));
+  assert.notEqual(partition('账号A','xiaohongshu'),partition('账号A','web'),'小红书创作后台独立登录');
+  assert.notEqual(partition('账号A','xiaohongshu'),partition('账号B','xiaohongshu'));
+  // 同一平台的两个渠道账号各自登录；不带渠道时与原分区一致（已有登录不丢）
+  const one='chan-0123456789ab',two='chan-ba9876543210';
+  assert.notEqual(partition('账号A','xiaohongshu',one),partition('账号A','xiaohongshu',two));
+  assert.notEqual(partition('账号A','xiaohongshu',one),partition('账号B','xiaohongshu',one));
+  assert.notEqual(partition('账号A','xiaohongshu',one),partition('账号A','douyin',one));
+  assert.equal(partition('账号A','xiaohongshu',''),partition('账号A','xiaohongshu'));
+  assert.throws(()=>partition('账号A','wechat',one),'公众号后台不按渠道分区');
+  assert.throws(()=>channelFor('douyin','chan-../../x'));assert.throws(()=>channelFor('douyin',{}));
   assert.ok(partition('账号A','tapnow').startsWith('persist:'));
 });
 test('native view remains inside content area and below application controls',()=>{

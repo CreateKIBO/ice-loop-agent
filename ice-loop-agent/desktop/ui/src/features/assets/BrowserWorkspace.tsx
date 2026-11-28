@@ -6,21 +6,22 @@ import { siteForUrl, type Website } from '../../data/websites';
 import { toast } from '../../components/toast';
 import '../../styles/assets.css';
 
-type BrowserState = { site?: Website; account_id?: string; url?: string; title?: string; loading?: boolean;
+type BrowserState = { site?: Website; channel?: string; account_id?: string; url?: string; title?: string; loading?: boolean;
   openCount?: number; popupCount?: number; cancelled?: boolean; canBack?: boolean; canForward?: boolean; error?: string; download?: string };
 type Bounds = { x: number; y: number; width: number; height: number };
-type BrowserBridge = { browserShow: (params: { site: Website; bounds: Bounds }) => Promise<BrowserState>;
+type BrowserBridge = { browserShow: (params: { site: Website; channel?: string; bounds: Bounds }) => Promise<BrowserState>;
   browserHide: () => Promise<unknown>; browserBounds: (bounds: Bounds) => Promise<unknown>;
   browserCommand: (action: string, value?: string) => Promise<BrowserState>;
   onBrowserState: (callback: (state: BrowserState) => void) => () => void };
 type Bookmark = { bookmark_id: string; url: string; title: string; is_default: boolean };
-const SITE_LABEL: Record<Website, string> = { wechat: '微信公众号后台会话', tapnow: 'TapNow 会话', web: '通用网页会话' };
+const SITE_LABEL: Record<Website, string> = { wechat: '微信公众号后台会话', tapnow: 'TapNow 会话', xiaohongshu: '小红书创作者会话', douyin: '抖音创作者会话', web: '通用网页会话' };
 function normalizeAddress(raw: string): string {
   const value = raw.trim();
   if (!value) return value;
   return /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value;
 }
-export function BrowserWorkspace({ site, pendingUrl, pendingNonce, onSite, onClose }: { site: Website; pendingUrl?: string; pendingNonce?: number;
+export function BrowserWorkspace({ site, channel, channelLabel, pendingUrl, pendingNonce, onSite, onClose }: { site: Website;
+  channel?: string; channelLabel?: string; pendingUrl?: string; pendingNonce?: number;
   onSite: (site: Website, url?: string) => void; onClose: () => void }) {
   const account = useCurrentAccount(), palette = paletteStore.use(), settings = settingsStore.use(), publication = publicationSettingsStore.use();
   const help = shortcutHelpStore.use(), backup = backupSettingsStore.use(), editorial = editorialStore.use();
@@ -61,13 +62,14 @@ export function BrowserWorkspace({ site, pendingUrl, pendingNonce, onSite, onClo
       return { x: Math.ceil(box.x), y: Math.ceil(box.y), width: Math.floor(box.width), height: Math.floor(box.height) };
     };
     const receive = (next: BrowserState) => {
-      if (!active || next.account_id && next.account_id !== account || next.site && next.site !== site) return;
+      if (!active || next.account_id && next.account_id !== account || next.site && next.site !== site
+          || next.site && (next.channel || '') !== (channel || '')) return;
       setState(next); if (!addressEditing.current && next.url) setAddress(next.url);
     };
     const off = bridge.onBrowserState(receive);
     const update = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { if (active) void bridge.browserBounds(rectangle()).catch(problem => { if (active) setError(problem.message); }); }); };
     setError(null); setState({ site, loading: true });
-    void bridge.browserHide().then(() => active ? bridge.browserShow({ site, bounds: rectangle() }) : null)
+    void bridge.browserHide().then(() => active ? bridge.browserShow({ site, channel, bounds: rectangle() }) : null)
       .then(next => {
         if (!next || !active) return;
         receive(next);
@@ -78,7 +80,7 @@ export function BrowserWorkspace({ site, pendingUrl, pendingNonce, onSite, onClo
     return () => { active = false; off(); observer.disconnect(); window.removeEventListener('resize', update); cancelAnimationFrame(frame); void bridge.browserHide().catch(() => undefined); };
     // Bridge identity is fixed by preload. A site/account or popup change reattaches safely.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [site, account, suspended, available, retry, region, pendingNonce]);
+  }, [site, channel, account, suspended, available, retry, region, pendingNonce]);
   const command = async (action: string, value?: string) => {
     if (!available) return;
     setError(null);
@@ -120,7 +122,7 @@ export function BrowserWorkspace({ site, pendingUrl, pendingNonce, onSite, onClo
         <Button size="sm" variant="ghost" disabled={!state.url || state.url === 'about:blank'} onClick={() => state.url && void bookmarkCall('bookmarks.save', { url: state.url, title: (state.title || '').slice(0, 80) || undefined }, '已收藏此页')}>收藏此页</Button>
         <Button size="sm" variant="ghost" onClick={() => setManage(value => !value)}>{manage ? '完成' : '管理收藏'}</Button>
         <span style={{ flex: 1 }} />
-        <span className="ice-asset-muted" title="登录信息按公众号和会话隔离，不会被其他公众号使用">{SITE_LABEL[site]}</span>
+        <span className="ice-asset-muted" title="登录信息按公众号和会话隔离，不会被其他公众号使用">{SITE_LABEL[site]}{channel ? ` · ${channelLabel || '平台账号'}（各账号独立登录）` : ''}</span>
         <Button size="sm" variant="ghost" onClick={() => setCompact(value => !value)}>{compact ? '说明' : '收起说明'}</Button></div>
       {manage && <div className="ice-asset-row ice-bookmark-manage">
         {(bookmarks.data ?? []).map(item => <span key={item.bookmark_id} className="ice-bookmark-chip">{item.title}{item.is_default ? '（默认）' : ''}

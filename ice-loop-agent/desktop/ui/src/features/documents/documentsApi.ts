@@ -47,6 +47,8 @@ export type VersionSummary = {
   version_id: string; parent_version_id: string | null; content_hash: string; title: string;
   producer: "user" | "autosave" | "checkpoint" | "restore" | "import" | "legacy" | "ai" | "delivery" | "convert";
   note: string; created_at: string; word_count: number; images: number; published: boolean;
+  /** v3.29：这个版本被哪些平台稿交付过（平台 + 账号别名）。 */
+  platform_uses?: Array<{ platform: string; channel_name: string; published: boolean }>;
 };
 export type PublicationRecord = {
   record_id: string; document_id: string; version_id: string; delivery_id: string | null; url: string;

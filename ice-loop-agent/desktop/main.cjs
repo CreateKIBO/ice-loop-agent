@@ -384,7 +384,7 @@ function registerIPC() {
     const limit = method === 'documents.import_docx' ? 30000000 : method.startsWith('documents.') ? 6000000
       : method === 'skills.import_parse' ? 2000000 : 500000;
     if (!methods.has(method) || typeof params !== 'object' || params === null || JSON.stringify(params).length > limit) throw new Error('无效请求');
-    const exporting = method === 'articles.export_bundle' || method === 'documents.export_bundle';
+    const exporting = method === 'articles.export_bundle' || method === 'documents.export_bundle' || method === 'channels.export_package';
     if (exporting) exportApprovals.assert(params.destination);
     const result=await request(method, params);
     if (exporting) result.can_open=exportApprovals.complete(params.destination);

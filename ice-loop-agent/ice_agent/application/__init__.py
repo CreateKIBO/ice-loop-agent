@@ -57,3 +57,4 @@ from . import ops_export as _ops_export  # noqa: E402,F401
 from . import image_sources as _image_sources  # noqa: E402,F401
 from . import documents as _documents  # noqa: E402,F401
 from . import wechat as _wechat  # noqa: E402,F401
+from . import channels as _channels  # noqa: E402,F401

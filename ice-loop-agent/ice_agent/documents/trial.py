@@ -20,7 +20,12 @@ KIND_LABEL = {
     'ai_guided': 'AI 起草（引导）', 'assist_start': 'AI 局部修改：发起', 'assist_apply': 'AI 局部修改：采纳',
     'assist_dismiss': 'AI 局部修改：放弃', 'assist_revert': 'AI 局部修改：撤销采纳', 'delivery': '复制到公众号/纯文本',
     'export': '导出图文包', 'publication': '登记发布', 'version': '保存版本', 'friction': '卡点', 'restore': '恢复历史版本',
+    # v3.31 多平台图文（小红书/抖音平台稿）
+    'platform_draft': '平台稿：生成', 'platform_save': '平台稿：修改', 'platform_copy': '平台稿：复制文案',
+    'platform_export': '平台稿：导出图文包', 'platform_publication': '平台稿：登记作品',
+    'platform_adapt_start': '平台稿 AI 改编：发起', 'platform_adapt_apply': '平台稿 AI 改编：采纳',
 }
+PLATFORM_LABEL = {'xiaohongshu': '小红书', 'douyin': '抖音'}
 FRICTION_LIMIT = 500
 
 
@@ -203,6 +208,26 @@ class TrialLog:
             lines.append('改稿比例 = 作者相对 AI 文本改动的字数 ÷ AI 文本字数（上限 100%）；按段落对齐，只统计数量，不保存文字。')
         else:
             lines.append('本次试用没有 AI 初稿进入交付或保存版本。')
+        platform_rows = self._platform_rows(events, session['started_at'])
+        lines += ['', '## 多平台图文（每份平台稿）', '']
+        if platform_rows:
+            lines += ['| 平台稿 | 生成 → 首次交付（分钟） | 修改次数 | 其中图片调整 | 采纳母稿更新 | AI 改编 采纳项/建议项 | 导出 | 登记作品 | 登记后再修改 |',
+                      '|---|---|---|---|---|---|---|---|---|']
+            counters: dict[str, int] = {}
+            for row in platform_rows:
+                counters[row['platform']] = counters.get(row['platform'], 0) + 1
+                label = PLATFORM_LABEL.get(row['platform'], row['platform']) + f"稿 {counters[row['platform']]}"
+                if include_titles:
+                    found = self.store.conn.execute('SELECT title FROM platform_drafts WHERE draft_id=? AND account_id=?',
+                                                    (row['draft_id'], self.account['id'])).fetchone()
+                    if found and found['title']:
+                        label += f'（{found["title"]}）'
+                lines.append(f"| {label}{'（从另一平台稿起步）' if row['from_draft'] else ''} | {'—' if row['to_delivery'] is None else row['to_delivery']}"
+                             f" | {row['saves']} | {row['image_saves']} | {row['source_adopts']} | {row['adapt']} | {row['exports']}"
+                             f" | {row['publications']} | {row['after_publication']} |")
+            lines += ['', '修改次数按自动保存中确有改动的次数计；“登记后再修改”用于观察发布后纠错。只统计数量，不保存文字。']
+        else:
+            lines.append('本次试用没有生成平台稿。')
         lines += ['', '## 作者记下的卡点', '']
         if frictions:
             for item in frictions:
@@ -213,7 +238,48 @@ class TrialLog:
             lines.append('（没有记录）')
         lines += ['', '> 报告由应用在本机生成。是否分享、分享给谁由作者决定。']
         return {'markdown': '\n'.join(lines) + '\n', 'session': session, 'counts': counts, 'journey': journey,
-                'assist': assist, 'edit_costs': costs, 'frictions': len(frictions)}
+                'assist': assist, 'edit_costs': costs, 'frictions': len(frictions), 'platform_drafts': platform_rows}
+
+    @staticmethod
+    def _platform_rows(events: list[dict], started_at: str) -> list[dict]:
+        """按平台稿汇总：生成到首次交付的用时、改稿与图片调整次数、母稿采纳、AI 改编采纳率、导出、登记与登记后再修改。"""
+        rows: dict[str, dict] = {}
+        for event in events:
+            payload = event['payload']
+            draft_id = payload.get('draft_id')
+            if not event['kind'].startswith('platform_') or not draft_id:
+                continue
+            row = rows.setdefault(draft_id, {'draft_id': draft_id, 'platform': payload.get('platform', ''), 'from_draft': False,
+                                             'created_at': None, 'first_delivery': None, 'saves': 0, 'image_saves': 0,
+                                             'source_adopts': 0, 'adapt_accepted': 0, 'adapt_offered': 0, 'exports': 0,
+                                             'publications': 0, 'after_publication': 0})
+            row['platform'] = row['platform'] or payload.get('platform', '')
+            kind = event['kind']
+            if kind == 'platform_draft':
+                row['created_at'] = event['created_at']
+                row['from_draft'] = bool(payload.get('from_draft'))
+            elif kind == 'platform_save':
+                if str(payload.get('fields', '')).startswith('source:'):
+                    row['source_adopts'] += 1
+                else:
+                    row['saves'] += 1
+                    row['image_saves'] += 1 if payload.get('images') else 0
+                if row['publications']:
+                    row['after_publication'] += 1
+            elif kind in ('platform_copy', 'platform_export'):
+                row['first_delivery'] = row['first_delivery'] or event['created_at']
+                row['exports'] += 1 if kind == 'platform_export' else 0
+            elif kind == 'platform_publication':
+                row['publications'] += 1
+            elif kind == 'platform_adapt_apply':
+                row['adapt_accepted'] += int(payload.get('accepted', 0))
+                row['adapt_offered'] += int(payload.get('total', 0))
+        out = []
+        for row in rows.values():
+            row['to_delivery'] = _minutes(row['created_at'] or started_at, row['first_delivery']) if row['first_delivery'] else None
+            row['adapt'] = f"{row['adapt_accepted']}/{row['adapt_offered']}" if row['adapt_offered'] else '—'
+            out.append(row)
+        return out
 
     def _edit_costs(self, events: list[dict]) -> list[dict]:
         """对本次试用中出现过的 AI 初稿：AI 生成的版本 vs 最近一次交付（或最新版本/工作副本）。"""

@@ -1900,6 +1900,7 @@ HEAVY_METHODS = frozenset({
     'documents.perf_sample', 'documents.compat_create',
     'skills.check_conflicts_ai',
     'wechat.test', 'wechat.draft_sync', 'wechat.group_preview', 'wechat.group_sync',
+    'channels.draft_create', 'channels.source_compare', 'channels.export_package', 'channels.samples_create',
 })
 
 

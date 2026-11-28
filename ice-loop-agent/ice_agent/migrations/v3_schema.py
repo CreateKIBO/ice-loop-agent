@@ -199,3 +199,75 @@ def _wechat_draft_groups(conn: sqlite3.Connection) -> None:
         " document_ids_json TEXT NOT NULL, media_id TEXT NOT NULL, members_json TEXT NOT NULL,"
         " synced_at TEXT NOT NULL, PRIMARY KEY(account_id, appid, group_key))"
     )
+
+
+@migration(31, "v3.29 多平台图文：渠道账号（本地别名）、平台稿（小红书/抖音）、交付快照与人工作品登记")
+def _platform_drafts(conn: sqlite3.Connection) -> None:
+    # 渠道账号只属于当前公众号工作区；首期是本地别名，不保存平台凭据，也不伪造公众号 AppID。
+    conn.execute(
+        "CREATE TABLE channel_accounts ("
+        " channel_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,"
+        " platform TEXT NOT NULL CHECK(platform IN ('xiaohongshu','douyin')),"
+        " display_name TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', capabilities_json TEXT NOT NULL DEFAULT '[]',"
+        " state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','archived')),"
+        " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_channel_accounts ON channel_accounts(account_id, platform, state)")
+    # 平台稿：从母稿的一个冻结版本派生，独立保存（revision 校验并发保存）。
+    conn.execute(
+        "CREATE TABLE platform_drafts ("
+        " draft_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL,"
+        " platform TEXT NOT NULL CHECK(platform IN ('xiaohongshu','douyin')), channel_id TEXT NOT NULL,"
+        " source_version_id TEXT NOT NULL, source_content_hash TEXT NOT NULL, ignored_version_id TEXT,"
+        " revision INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, topics_json TEXT NOT NULL DEFAULT '[]',"
+        " images_json TEXT NOT NULL DEFAULT '[]', notices_json TEXT NOT NULL DEFAULT '[]', edited_json TEXT NOT NULL DEFAULT '{}',"
+        " state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','archived')),"
+        " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_platform_drafts ON platform_drafts(account_id, document_id, state, updated_at)")
+    # 交付快照：复制/导出时冻结平台稿修订、来源版本、图片顺序/裁切与规则版本；指纹不同即不同交付。
+    conn.execute(
+        "CREATE TABLE platform_deliveries ("
+        " delivery_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL, draft_id TEXT NOT NULL,"
+        " draft_revision INTEGER NOT NULL, platform TEXT NOT NULL, channel_id TEXT NOT NULL, source_version_id TEXT NOT NULL,"
+        " kind TEXT NOT NULL CHECK(kind IN ('copy_text','export')), fingerprint TEXT NOT NULL,"
+        " snapshot_json TEXT NOT NULL, destination TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_platform_deliveries ON platform_deliveries(account_id, draft_id, created_at)")
+    # 作品登记：作者在创作者后台手动发表后登记（user_registered）；以后接口确认的结果另记来源。
+    conn.execute(
+        "CREATE TABLE platform_publications ("
+        " record_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL, draft_id TEXT NOT NULL,"
+        " delivery_id TEXT NOT NULL, platform TEXT NOT NULL, channel_id TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',"
+        " published_at TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',"
+        " source TEXT NOT NULL DEFAULT 'user_registered' CHECK(source IN ('user_registered')),"
+        " state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','withdrawn')), registered_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_platform_publications ON platform_publications(account_id, draft_id)")
+
+
+@migration(32, "v3.31 平台稿 AI 改编建议：只产出建议，作者逐项采纳；记录基准稿以识别过期字段")
+def _platform_proposals(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE platform_proposals ("
+        " proposal_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, draft_id TEXT NOT NULL, document_id TEXT NOT NULL,"
+        " platform TEXT NOT NULL, base_revision INTEGER NOT NULL, base_json TEXT NOT NULL,"
+        " fields_json TEXT NOT NULL, instruction TEXT NOT NULL DEFAULT '',"
+        " status TEXT NOT NULL CHECK(status IN ('generating','ready','failed','cancelled','applied','rejected')),"
+        " result_json TEXT NOT NULL DEFAULT '{}', checks_json TEXT NOT NULL DEFAULT '{}', notes TEXT NOT NULL DEFAULT '',"
+        " error TEXT NOT NULL DEFAULT '', model_id TEXT NOT NULL DEFAULT '', usage_json TEXT NOT NULL DEFAULT '{}',"
+        " decision_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, finished_at TEXT, decided_at TEXT)"
+    )
+    conn.execute("CREATE INDEX idx_platform_proposals ON platform_proposals(account_id, draft_id, created_at)")
+
+
+@migration(33, "v3.32 平台后台实测记录：绑定一次交付快照，按后台/手机两阶段逐项记录，并记用时与返工次数")
+def _platform_field_tests(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE platform_field_tests ("
+        " record_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL, draft_id TEXT NOT NULL,"
+        " platform TEXT NOT NULL, channel_id TEXT NOT NULL, delivery_id TEXT NOT NULL, snapshot_json TEXT NOT NULL,"
+        " items_json TEXT NOT NULL, numbers_json TEXT NOT NULL DEFAULT '{}', environment_json TEXT NOT NULL DEFAULT '{}',"
+        " notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX idx_platform_field_tests ON platform_field_tests(account_id, document_id, draft_id, created_at)")

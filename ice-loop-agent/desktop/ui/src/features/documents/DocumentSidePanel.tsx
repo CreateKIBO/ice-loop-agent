@@ -15,6 +15,7 @@ import { DocumentVariants } from "./DocumentVariants";
 import { CompatRecordPanel } from "./CompatRecordPanel";
 import { PerfReadout } from "./PerfReadout";
 import { WeChatDraftPanel } from "./WeChatDraftPanel";
+import { PlatformDeliveryPanel } from "./PlatformDeliveryPanel";
 
 type Panel = "assist" | "compare" | "compat" | "perf" | "style" | "versions" | "delivery";
 type Props = {
@@ -42,7 +43,7 @@ export function DocumentSidePanel(props: Props) {
         {props.panel === "perf" && <PerfReadout meta={props.detail.meta} />}
         {props.panel === "style" && <StylePanel {...props} />}
         {props.panel === "versions" && <VersionsPanel {...props} />}
-        {props.panel === "delivery" && <DeliveryPanel {...props} />}
+        {props.panel === "delivery" && <DeliveryTargets {...props} />}
       </div>
     </div>
   );
@@ -146,6 +147,9 @@ function VersionsPanel({ documentId, commitVersion, unversioned, revision, flush
               <strong>{PRODUCER_LABEL[version.producer] ?? version.producer}</strong>
               {index === 0 && <span className="ice-doc-chip">最新</span>}
               {version.published && <span className="ice-doc-chip is-ok">已登记发布</span>}
+              {(version.platform_uses ?? []).map((use, n) => <span key={n} className="ice-doc-chip is-platform"
+                title={use.published ? "这个版本派生的平台稿已登记作品" : "这个版本派生的平台稿已复制或导出"}>
+                {use.platform === "xiaohongshu" ? "小红书" : use.platform === "douyin" ? "抖音" : use.platform}·{use.channel_name}{use.published ? " 已登记" : ""}</span>)}
               <span style={{ flex: 1 }} />
               <span className="ice-doc-muted">{formatTime(version.created_at)}</span>
             </div>
@@ -227,6 +231,19 @@ function useAlive() {
   const alive = React.useRef(true);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   return alive;
+}
+
+/** v3.29/v3.30 投稿目标：公众号沿用原交付与草稿箱流程；小红书、抖音为各自独立的平台稿。 */
+function DeliveryTargets(props: Props) {
+  const [target, setTarget] = React.useState<"wechat" | "xiaohongshu" | "douyin">("wechat");
+  return <>
+    <div className="ice-delivery-targets" role="radiogroup" aria-label="投稿目标">
+      {([["wechat", "公众号"], ["xiaohongshu", "小红书"], ["douyin", "抖音"]] as const).map(([value, label]) =>
+        <button key={value} type="button" role="radio" aria-checked={target === value} onClick={() => setTarget(value)}>{label}</button>)}
+    </div>
+    {target === "wechat" ? <DeliveryPanel {...props} />
+      : <PlatformDeliveryPanel key={target} platform={target} documentId={props.documentId} revision={props.revision} flush={props.flush} />}
+  </>;
 }
 
 function DeliveryPanel({ documentId, revision, flush, detail }: Props) {

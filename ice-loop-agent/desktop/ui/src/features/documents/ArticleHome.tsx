@@ -123,6 +123,19 @@ export function ArticleHome() {
     } catch (error) { toast.error({ title: "测试稿没有生成", detail: (error as Error).message }); }
     finally { setCompatBusy(false); }
   };
+  // v3.32 平台实测样稿：四图教程、纯文字长稿、混排稿（报告阶段 A），用于小红书/抖音后台实测。
+  const [platformBusy, setPlatformBusy] = React.useState(false);
+  const createPlatformSamples = async () => {
+    const owner = accountStore.get();
+    setPlatformBusy(true);
+    try {
+      const result = await docRpc<{ documents: Array<{ document_id: string; title: string }> }>("channels.samples_create", { account_id: owner });
+      void invalidateDocuments(owner);
+      toast.success({ title: `已生成 ${result.documents.length} 篇平台实测样稿`, detail: "打开后在“交付与发布 → 小红书/抖音”生成平台稿，交付后在“后台实测记录”逐项填写。" });
+      if (accountStore.get() === owner && result.documents[0]) void openDocument(result.documents[0].document_id);
+    } catch (error) { toast.error({ title: "实测样稿没有生成", detail: (error as Error).message }); }
+    finally { setPlatformBusy(false); }
+  };
   const documents = list.data?.documents ?? [];
   const legacy = list.data?.legacy ?? [];
   const [toolsOpen, setToolsOpen] = React.useState(() => { try { return window.localStorage.getItem(TOOLS_KEY) === "1"; } catch { return false; } });
@@ -154,10 +167,12 @@ export function ArticleHome() {
       </div>
       {/* v3.27：测试与试用工具默认收起，不占文章列表的位置；展开状态记在本机。 */}
       <details className="ice-doc-tools" open={toolsOpen} onToggle={event => rememberTools((event.currentTarget as HTMLDetailsElement).open)}>
-        <summary>测试与试用工具<span className="ice-doc-muted">微信兼容测试稿 · 性能样本 · 作者试用记录</span></summary>
+        <summary>测试与试用工具<span className="ice-doc-muted">微信兼容测试稿 · 平台实测样稿 · 性能样本 · 作者试用记录</span></summary>
         <div className="ice-doc-starts ice-doc-starts--tools">
           <button type="button" className="ice-doc-start ice-doc-start--tool" disabled={compatBusy} onClick={() => setCompatOpen(true)}>
           <strong>{compatBusy ? "正在生成…" : "微信兼容测试稿"}</strong><span>覆盖全部元素的测试稿，逐项记录真实微信结果</span></button>
+          <button type="button" className="ice-doc-start ice-doc-start--tool" disabled={platformBusy} onClick={() => void createPlatformSamples()}>
+          <strong>{platformBusy ? "正在生成…" : "平台实测样稿"}</strong><span>四图教程、纯文字长稿、混排稿各一篇，用于小红书/抖音后台实测</span></button>
           <button type="button" className="ice-doc-start ice-doc-start--tool" disabled={perfBusy} onClick={() => void createPerf()}>
           <strong>{perfBusy ? "正在生成…" : "性能样本"}</strong><span>约 1 万字 / 30 张测试图的固定样本，侧栏看性能读数</span></button>
           <button type="button" className="ice-doc-start ice-doc-start--tool" onClick={() => trialDialogStore.set("open")}>

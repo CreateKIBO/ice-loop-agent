@@ -261,13 +261,26 @@ class DocumentStore:
                                  ' ORDER BY created_at DESC, rowid DESC', (document_id, self.account_id)).fetchall()
         published = {r['version_id'] for r in self.conn.execute(
             "SELECT version_id FROM publication_records WHERE document_id=? AND state='active'", (document_id,))}
+        uses: dict[str, list[dict]] = {}
+        for use in self.conn.execute(
+                "SELECT x.source_version_id, x.platform, x.kind, c.display_name,"
+                " EXISTS(SELECT 1 FROM platform_publications p WHERE p.delivery_id=x.delivery_id AND p.state='active') AS published"
+                " FROM platform_deliveries x JOIN channel_accounts c ON c.channel_id=x.channel_id AND c.account_id=x.account_id"
+                " WHERE x.document_id=? AND x.account_id=? ORDER BY x.created_at", (document_id, self.account_id)):
+            items = uses.setdefault(use['source_version_id'], [])
+            entry = {'platform': use['platform'], 'channel_name': use['display_name']}
+            found = next((i for i in items if i['platform'] == entry['platform'] and i['channel_name'] == entry['channel_name']), None)
+            if found is None:
+                items.append({**entry, 'published': bool(use['published'])})
+            elif use['published']:
+                found['published'] = True
         out = []
         for row in rows:
             content = json.loads(row['content_json'])
             out.append({k: row[k] for k in ('version_id', 'parent_version_id', 'content_hash', 'title', 'producer',
                                             'note', 'created_at')} |
                        {'word_count': word_count(content), 'images': len(image_refs(content)),
-                        'published': row['version_id'] in published})
+                        'published': row['version_id'] in published, 'platform_uses': uses.get(row['version_id'], [])})
         return out
 
     def version(self, document_id: str, version_id: str, *, content: bool = True) -> dict:
@@ -336,6 +349,9 @@ class DocumentStore:
         if self.conn.execute("SELECT 1 FROM publication_records WHERE document_id=? AND account_id=? AND state='active' LIMIT 1",
                              (document['document_id'], self.account_id)).fetchone():
             return '已登记发布，保留发布记录；如确需删除，请先在发布记录里撤回登记'
+        if self.conn.execute("SELECT 1 FROM platform_publications WHERE document_id=? AND account_id=? AND state='active' LIMIT 1",
+                             (document['document_id'], self.account_id)).fetchone():
+            return '已登记平台作品（如小红书），保留作品记录；如确需删除，请先在平台稿里撤回登记'
         if self.conn.execute("SELECT 1 FROM document_proposals WHERE document_id=? AND account_id=? AND status='generating' LIMIT 1",
                              (document['document_id'], self.account_id)).fetchone():
             return 'AI 助手还在生成修改建议'
@@ -352,7 +368,8 @@ class DocumentStore:
         if reason:
             raise DocumentError(f'「{document["title"] or "未命名文章"}」{reason}')
         key = (document_id, self.account_id)
-        for table in ('document_proposals', 'publication_records', 'document_deliveries', 'document_import_originals',
+        for table in ('platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries', 'platform_drafts',
+                      'document_proposals', 'publication_records', 'document_deliveries', 'document_import_originals',
                       'document_versions', 'document_working'):
             self.conn.execute(f'DELETE FROM {table} WHERE document_id=? AND account_id=?', key)
         self.conn.execute('DELETE FROM documents WHERE document_id=? AND account_id=?', key)
