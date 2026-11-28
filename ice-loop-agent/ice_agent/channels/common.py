@@ -19,6 +19,13 @@ STORE_TOPIC_MAX = 40
 STORE_IMAGES_MAX = 35
 STORE_CAPTION_MAX = 100
 _TOPIC_STRIP = re.compile(r'[#＃\s\[\]【】]+')
+IMAGE_SUFFIX = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp'}
+
+
+def safe_file_name(text: str) -> str:
+    """导出文件名（与文章图文包同一规则）。"""
+    from ..documents.service import _file_name
+    return _file_name(text)
 
 
 @dataclass(frozen=True)
@@ -200,10 +207,24 @@ def captions_text(images: list[dict]) -> str:
 
 
 # ------------------------------------------------------------------ 检查、快照
-def check(draft: dict, resolved: list[dict], spec: Spec) -> list[dict]:
-    """error 阻断导出（复制文案不受影响）；hint 规则只给 warning。"""
+RULE_KIND_LABEL = {'hint': '产品建议', 'required': '必需', 'measured': '后台实测'}
+
+
+def _over(rule: dict, what: str, actual: str) -> tuple[str, str]:
+    """超出某条规则：返回 (severity, message)。只有标为硬限制的后台实测值才阻断；其余只提示。"""
+    value = rule['value']
+    if rule.get('kind') == 'measured':
+        where = f"（{rule.get('checked', '')[:10]} 后台实测{('·' + rule['scope']) if rule.get('scope') else ''}）"
+        if rule.get('hard'):
+            return 'error', f'{what}{actual}，超过后台实测上限 {value}{where}；请删改或拆篇后再导出'
+        return 'warning', f'{what}{actual}，超过后台实测值 {value}{where}'
+    return 'warning', f'{what}{actual}，超过建议的 {value}（以创作后台实测为准）'
+
+
+def check(draft: dict, resolved: list[dict], spec: Spec, rules: dict | None = None) -> list[dict]:
+    """error 阻断导出（复制文案不受影响）；产品建议只给 warning，后台实测的硬限制才阻断。"""
     issues: list[dict] = []
-    rules = spec.rules
+    rules = rules or spec.rules
 
     def issue(severity: str, kind: str, message: str, position: int = 0) -> None:
         issues.append({'severity': severity, 'kind': kind, 'message': message, 'position': position})
@@ -211,30 +232,41 @@ def check(draft: dict, resolved: list[dict], spec: Spec) -> list[dict]:
     if not draft['title']:
         issue('warning', 'title_empty', '还没有标题；可以不填，但有标题更容易被点开')
     elif len(draft['title']) > rules['title_max']['value']:
-        issue('warning', 'title_long', f"标题 {len(draft['title'])} 字，超过建议的 {rules['title_max']['value']} 字（以创作后台实测为准）")
+        severity, message = _over(rules['title_max'], '标题', f" {len(draft['title'])} 字")
+        issue(severity, 'title_long', message)
     body_len = len(compose_text(draft['body'], draft['topics']))
     if not draft['body'].strip():
         issue('warning', 'body_empty', f'{spec.body_label}为空')
     elif body_len > rules['body_max']['value']:
-        issue('warning', 'body_long', f"{spec.body_label}含话题 {body_len} 字，超过建议的 {rules['body_max']['value']} 字；可删改或拆成两篇（以创作后台实测为准）")
+        severity, message = _over(rules['body_max'], f'{spec.body_label}含话题', f' {body_len} 字')
+        issue(severity, 'body_long', message + '；可以用“拆篇”按段落分成几篇')
     if len(draft['topics']) > rules['topics_max']['value']:
-        issue('warning', 'topics_many', f"话题 {len(draft['topics'])} 个，建议不超过 {rules['topics_max']['value']} 个")
+        severity, message = _over(rules['topics_max'], '话题', f" {len(draft['topics'])} 个")
+        issue(severity, 'topics_many', message)
     if not draft['images']:
-        issue('error', 'no_image', f'{spec.label}图文至少需要 1 张图片：请从本文图片或素材库选图；纯文字也可以先复制文案')
+        issue('error', 'no_image', f'{spec.label}图文至少需要 1 张图片：请从本文图片、素材库选图，或用“图卡”把文字做成图片；纯文字也可以先复制文案')
     elif len(draft['images']) > rules['images_max']['value']:
-        issue('warning', 'images_many', f"共 {len(draft['images'])} 张图，超过建议的 {rules['images_max']['value']} 张（以创作后台实测为准）")
-    caption_max = rules.get('caption_max', {}).get('value')
+        severity, message = _over(rules['images_max'], '图片', f" {len(draft['images'])} 张")
+        issue(severity, 'images_many', message)
+    caption_rule = rules.get('caption_max')
     for position, (image, item) in enumerate(zip(draft['images'], resolved), start=1):
         if not item.get('ok'):
             issue('error', 'image_missing', f'第 {position} 张图片的文件缺失或已改变，请重新选择', position)
-        elif caption_max and len(image.get('caption', '')) > caption_max:
-            issue('warning', 'caption_long', f'第 {position} 张图的说明超过建议的 {caption_max} 字', position)
+        elif caption_rule and len(image.get('caption', '')) > caption_rule['value']:
+            severity, message = _over(caption_rule, f'第 {position} 张图的说明', f" {len(image['caption'])} 字")
+            issue(severity, 'caption_long', message, position)
     return issues
 
 
-def snapshot(draft: dict, channel: dict, resolved: list[dict], spec: Spec) -> dict:
-    """交付快照：预览与导出读取同一份；更换任何字段、顺序、说明或裁切都会得到不同指纹。"""
-    return {'format': spec.package_version, 'rules_version': spec.rules_version, 'platform': spec.key,
+def rules_version(spec: Spec, rules: dict | None) -> str:
+    """规则版本：内置规则版本 + 实测覆盖的摘要；实测值变了，快照指纹也会变。"""
+    measured = {k: v for k, v in (rules or {}).items() if v.get('kind') == 'measured'}
+    return spec.rules_version + ('+measured-' + sha256_json(measured)[:8] if measured else '')
+
+
+def snapshot(draft: dict, channel: dict, resolved: list[dict], spec: Spec, rules: dict | None = None) -> dict:
+    """交付快照：预览与导出读取同一份；更换任何字段、顺序、说明、裁切或实测规则都会得到不同指纹。"""
+    return {'format': spec.package_version, 'rules_version': rules_version(spec, rules), 'platform': spec.key,
             'draft_id': draft['draft_id'], 'draft_revision': draft['revision'],
             'channel_id': channel['channel_id'], 'channel_name': channel['display_name'],
             'document_id': draft['document_id'], 'source_version_id': draft['source_version_id'],

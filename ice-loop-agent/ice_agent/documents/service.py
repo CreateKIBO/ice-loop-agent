@@ -483,7 +483,7 @@ class DocumentService:
 
     # ------------------------------------------- P1 图片来源、裁切与压缩
     _SOURCE_LABEL = {'paste': '粘贴', 'paste_html': '从网页/文档粘贴', 'docx': 'Word 文件', 'svg': 'SVG 转图', 'clipboard': '剪贴板截图', 'file': '本地文件',
-                     'edit': '裁切/压缩生成', 'library': '素材库'}
+                     'edit': '裁切/压缩生成', 'library': '素材库', 'card': '图卡模板'}
 
     def _source_view(self, resource: dict) -> dict:
         source = dict(resource.get('document_source') or {})
@@ -762,32 +762,13 @@ class DocumentService:
         return CompatTesting(self).report(params)
 
     def export_bundle(self, params: dict) -> dict:
-        from ..export.bundle import _assert_no_links, _cleanup_owned_staging, _file_sha256, _tree_hashes
-        from ..paths import assert_not_c_drive
-        destination = params.get('destination')
-        if not isinstance(destination, str) or not destination.strip():
-            raise DocumentError('请先通过目录选择器选择导出位置')
-        destination = Path(destination)
-        if not destination.is_absolute():
-            raise DocumentError('导出目录必须使用绝对路径（请通过界面目录选择器获取）')
-        assert_not_c_drive(destination)
-        _assert_no_links(destination)
-        destination = destination.resolve()
-        if destination.exists():
-            raise DocumentError('导出目录已存在；为避免覆盖请使用新的导出目录')
+        from ..export.bundle import _file_sha256, _tree_hashes
+        from ..export.staging import checked_destination, owned_staging
+        destination = checked_destination(params.get('destination'), DocumentError)
         rendered = self.render_delivery(params, variant='bundle')
         version = self.docs.version(rendered['document_id'], rendered['version_id'])
         resolver = self._resolver('bundle')
-        token = uuid4().hex
-        staging = destination.parent / (destination.name + '-staging-' + token)
-        identity = None
-        try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            _assert_no_links(destination.parent)
-            staging.mkdir()
-            stat = staging.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            (staging / '.ice-export-owner').write_text(token, encoding='ascii')
+        with owned_staging(destination, DocumentError) as staging:
             image_dir = staging / '图片'
             image_dir.mkdir()
             manifest_images = []
@@ -837,14 +818,6 @@ class DocumentService:
                         'note': '导出不等于已发布；发布后请在应用中登记发布链接与时间。'}
             (staging / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
                                                    encoding='utf-8', newline='\n')
-            _assert_no_links(staging)
-            if destination.exists():
-                raise DocumentError('导出目录在提交前已存在，请选择新目录')
-            staging.rename(destination)
-            (destination / '.ice-export-owner').unlink()
-        finally:
-            if identity is not None:
-                _cleanup_owned_staging(staging, destination.parent, token, identity)
         delivery_id = self.docs.record_delivery(document_id=rendered['document_id'], version_id=rendered['version_id'],
                                                 delivery_hash=rendered['delivery_hash'], kind='export',
                                                 destination=str(destination), issues=rendered['issues'])

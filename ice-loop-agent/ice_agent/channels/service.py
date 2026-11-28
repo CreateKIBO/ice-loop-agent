@@ -8,19 +8,21 @@
 """
 from __future__ import annotations
 
-import io
+import base64
+import binascii
 import json
-import shutil
-from datetime import datetime
-from pathlib import Path
+import re
 from typing import Any
-from uuid import uuid4
 
 from ..documents.schema import DocumentError
 from ..domain.types import new_id, now_iso
 from . import common, platforms
+from .accounts import AccountsMixin
+from .common import IMAGE_SUFFIX
+from .delivery import DeliveryMixin
+from .rules import RulesMixin
+from .split import SplitMixin
 
-_SUFFIX = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp'}
 PREVIEW_BATCH = 60
 
 
@@ -32,12 +34,9 @@ class DraftConflict(DocumentError):
         self.server = server
 
 
-def _file_name(text: str) -> str:
-    from ..documents.service import _file_name as clean
-    return clean(text)
+class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
+    """平台稿服务门面：账号、规则、拆篇、交付与登记分在各自模块（mixin），这里是平台稿本身。"""
 
-
-class ChannelService:
     def __init__(self, service: Any, store: Any, account: dict):
         from ..documents.service import DocumentService
         self.service = service
@@ -47,74 +46,6 @@ class ChannelService:
         self.account_id = account['id']
         self.documents = DocumentService(service, store, account)
         self.assets = self.documents.assets
-
-    # ============================================================ 渠道账号
-    @staticmethod
-    def _platform(value: Any) -> str:
-        return platforms.get(value).key
-
-    def _channel(self, channel_id: Any, *, active: bool = True) -> dict:
-        row = self.conn.execute('SELECT * FROM channel_accounts WHERE channel_id=? AND account_id=?',
-                                (channel_id, self.account_id)).fetchone() if isinstance(channel_id, str) else None
-        if not row:
-            raise DocumentError('当前工作区没有这个平台账号，可能已切换公众号')
-        value = self._channel_view(row)
-        if active and value['state'] != 'active':
-            raise DocumentError('这个平台账号已停用，请先恢复或选择其他账号')
-        return value
-
-    @staticmethod
-    def _channel_view(row: Any) -> dict:
-        value = dict(row)
-        value['capabilities'] = json.loads(value.pop('capabilities_json') or '[]')
-        value['verified'] = False  # 首期只有本地别名：没有平台授权，作者需在后台手动核对
-        return value
-
-    def accounts_list(self, params: dict) -> list[dict]:
-        platform = params.get('platform')
-        query = 'SELECT * FROM channel_accounts WHERE account_id=?'
-        args: list = [self.account_id]
-        if platform is not None:
-            query += ' AND platform=?'
-            args.append(self._platform(platform))
-        if not params.get('include_archived'):
-            query += " AND state='active'"
-        rows = self.conn.execute(query + ' ORDER BY created_at, rowid', args).fetchall()
-        return [self._channel_view(r) for r in rows]
-
-    def account_save(self, params: dict) -> dict:
-        name = params.get('display_name')
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 30:
-            raise DocumentError('账号别名需为 1–30 字')
-        note = params.get('note', '')
-        if not isinstance(note, str) or len(note) > 200:
-            raise DocumentError('备注最多 200 字')
-        now = now_iso()
-        channel_id = params.get('channel_id')
-        with self.store.transaction():
-            if channel_id:
-                # 改名不重绑历史：交付快照里保留当时的别名。
-                self._channel(channel_id, active=False)
-                self.conn.execute('UPDATE channel_accounts SET display_name=?, note=?, updated_at=? WHERE channel_id=? AND account_id=?',
-                                  (name.strip(), note.strip(), now, channel_id, self.account_id))
-            else:
-                platform = self._platform(params.get('platform'))
-                count = self.conn.execute("SELECT COUNT(*) FROM channel_accounts WHERE account_id=? AND platform=? AND state='active'",
-                                          (self.account_id, platform)).fetchone()[0]
-                if count >= 20:
-                    raise DocumentError('同一平台最多 20 个账号别名')
-                channel_id = new_id('chan')
-                self.conn.execute('INSERT INTO channel_accounts VALUES (?,?,?,?,?,?,?,?,?)',
-                                  (channel_id, self.account_id, platform, name.strip(), note.strip(), '[]', 'active', now, now))
-        return self._channel(channel_id, active=False)
-
-    def account_archive(self, params: dict) -> dict:
-        channel = self._channel(params.get('channel_id'), active=False)
-        state = 'active' if params.get('restore') else 'archived'
-        with self.store.transaction():
-            self.conn.execute('UPDATE channel_accounts SET state=?, updated_at=? WHERE channel_id=? AND account_id=?',
-                              (state, now_iso(), channel['channel_id'], self.account_id))
-        return self._channel(channel['channel_id'], active=False)
 
     # ============================================================ 平台稿
     def _row(self, draft_id: Any) -> dict:
@@ -133,7 +64,7 @@ class ChannelService:
             try:
                 resource = self.assets.resource(image['resource_id'])
                 path = self.assets.checked_path(resource)
-                if resource['mime'] not in _SUFFIX:
+                if resource['mime'] not in IMAGE_SUFFIX:
                     raise ValueError('unsupported')
                 out.append({'ok': True, 'path': path, 'sha256': resource['sha256'], 'mime': resource['mime'],
                             'width': resource['width'], 'height': resource['height'], 'size': resource['size']})
@@ -158,8 +89,9 @@ class ChannelService:
         spec = platforms.get(draft['platform'])
         channel = self._channel(draft['channel_id'], active=False)
         resolved = self._resolve(draft['images'])
-        snap = common.snapshot(draft, channel, resolved, spec)
-        issues = common.check(draft, resolved, spec)
+        rules = self.rules_for(draft['platform'], draft['channel_id'])
+        snap = common.snapshot(draft, channel, resolved, spec, rules)
+        issues = common.check(draft, resolved, spec, rules)
         public = {k: v for k, v in draft.items() if k != 'account_id'}
         view = {**public, 'channel': channel, 'platform_label': spec.label, 'spec': platforms.public(spec),
                 'issues': issues, 'complete': not any(i['severity'] == 'error' for i in issues),
@@ -169,7 +101,7 @@ class ChannelService:
                            'images': len(draft['images']), 'topics': len(draft['topics'])},
                 'image_status': [{'position': p, 'ok': r['ok'], 'width': r.get('width'), 'height': r.get('height'),
                                   'mime': r.get('mime'), 'size': r.get('size')} for p, r in enumerate(resolved, start=1)],
-                'rules': spec.rules, 'rules_version': spec.rules_version, 'creator_url': spec.creator_url,
+                'rules': rules, 'rules_version': common.rules_version(spec, rules), 'creator_url': spec.creator_url,
                 'source': self._source_status(draft)}
         if history:
             view['deliveries'] = self._deliveries(draft['draft_id'])
@@ -215,19 +147,49 @@ class ChannelService:
             derived['notices'].insert(0, {'block_id': '', 'kind': 'copied',
                                           'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})
         derived['images'] = self._usable(derived)
+        with self.store.transaction():
+            draft_id = self._insert(version['document_id'], platform, channel['channel_id'], version['version_id'],
+                                    version['content_hash'], derived, edited)
+        return self._view(self._row(draft_id))
+
+    def _insert(self, document_id: str, platform: str, channel_id: str, version_id: str, content_hash: str,
+                fields: dict, edited: dict) -> str:
+        """调用方负责事务。一篇文章最多保留 30 份有效平台稿。"""
+        count = self.conn.execute("SELECT COUNT(*) FROM platform_drafts WHERE account_id=? AND document_id=? AND state='active'",
+                                  (self.account_id, document_id)).fetchone()[0]
+        if count >= 30:
+            raise DocumentError('一篇文章最多保留 30 份平台稿，请先归档不用的稿件')
         now = now_iso()
         draft_id = new_id('pdraft')
-        with self.store.transaction():
-            count = self.conn.execute("SELECT COUNT(*) FROM platform_drafts WHERE account_id=? AND document_id=? AND state='active'",
-                                      (self.account_id, version['document_id'])).fetchone()[0]
-            if count >= 30:
-                raise DocumentError('一篇文章最多保留 30 份平台稿，请先归档不用的稿件')
-            self.conn.execute('INSERT INTO platform_drafts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                              (draft_id, self.account_id, version['document_id'], platform, channel['channel_id'],
-                               version['version_id'], version['content_hash'], None, 1, derived['title'], derived['body'],
-                               json.dumps(derived['topics'], ensure_ascii=False), json.dumps(derived['images'], ensure_ascii=False),
-                               json.dumps(derived['notices'], ensure_ascii=False), json.dumps(edited), 'active', now, now))
-        return self._view(self._row(draft_id))
+        self.conn.execute('INSERT INTO platform_drafts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                          (draft_id, self.account_id, document_id, platform, channel_id, version_id, content_hash, None, 1,
+                           fields['title'], fields['body'], json.dumps(fields['topics'], ensure_ascii=False),
+                           json.dumps(fields['images'], ensure_ascii=False), json.dumps(fields['notices'], ensure_ascii=False),
+                           json.dumps(edited), 'active', now, now))
+        return draft_id
+
+    # ------------------------------------------------ 原文段落（供作者插入正文）
+    def source_paragraphs(self, params: dict) -> list[dict]:
+        draft = self._row(params.get('draft_id'))
+        version = self.documents.docs.version(draft['document_id'], draft['source_version_id'])
+        return [{'block_id': p['block_id'], 'kind': p['kind'], 'text': p['text'][:4000]}
+                for p in common.read_blocks(version['content']) if p['type'] == 'text' and p['text']][:300]
+
+    # ------------------------------------------------ 图卡：界面用 canvas 按模板绘制，这里只入库为派生图片
+    def card_import(self, params: dict) -> dict:
+        template = params.get('template')
+        if template not in ('cover', 'text', 'table'):
+            raise DocumentError('图卡模板无效')
+        match = re.match(r'^data:image/png;base64,([A-Za-z0-9+/=]+)$', str(params.get('data_url', ''))[:30_000_000])
+        if not match:
+            raise DocumentError('图卡图片格式无效')
+        try:
+            data = base64.b64decode(match.group(1), validate=True)
+        except (binascii.Error, ValueError):
+            raise DocumentError('图卡图片数据无效') from None
+        name = str(params.get('name') or '图卡').strip()[:80] or '图卡'
+        resource = self.documents.import_image_bytes(data, name, {'kind': 'card', 'template': template, 'original_name': name})
+        return self.documents._image_view(resource)
 
     def _usable(self, derived: dict) -> list[dict]:
         """派生时跳过当前工作区里已不存在的图片，并在转换说明里写明，不静默丢图。"""
@@ -370,182 +332,3 @@ class ChannelService:
             self.conn.execute('UPDATE platform_drafts SET ignored_version_id=? WHERE draft_id=? AND account_id=?',
                               (version['version_id'], draft['draft_id'], self.account_id))
         return self._view(self._row(draft['draft_id']))
-
-    # ============================================================ 交付
-    def _frozen(self, params: dict) -> tuple[dict, dict, list[dict], dict, str]:
-        """按预览时的修订号与指纹重建快照；不一致就拒绝（导出 = 所见）。"""
-        draft = self._row(params.get('draft_id'))
-        if params.get('revision') != draft['revision']:
-            raise DocumentError('平台稿已更新，请等待保存完成并刷新预览后再交付')
-        channel = self._channel(draft['channel_id'])
-        resolved = self._resolve(draft['images'])
-        snap = common.snapshot(draft, channel, resolved, platforms.get(draft['platform']))
-        digest = common.fingerprint(snap)
-        if params.get('fingerprint') != digest:
-            raise DocumentError('预览已过期（图片或内容有变化），请刷新预览后再交付')
-        return draft, channel, resolved, snap, digest
-
-    def _record(self, draft: dict, snap: dict, digest: str, kind: str, destination: str = '') -> str:
-        delivery_id = new_id('pdlv')
-        with self.store.transaction():
-            self.conn.execute('INSERT INTO platform_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                              (delivery_id, self.account_id, draft['document_id'], draft['draft_id'], draft['revision'],
-                               draft['platform'], draft['channel_id'], draft['source_version_id'], kind, digest,
-                               json.dumps(snap, ensure_ascii=False), destination, now_iso()))
-        return delivery_id
-
-    def delivery_record(self, params: dict) -> dict:
-        if params.get('kind') != 'copy_text':
-            raise DocumentError('交付记录类型无效')
-        draft, _channel, _resolved, snap, digest = self._frozen(params)
-        return {'delivery_id': self._record(draft, snap, digest, 'copy_text'), 'fingerprint': digest, 'document_id': draft['document_id']}
-
-    def export_package(self, params: dict) -> dict:
-        from ..export.bundle import _assert_no_links, _cleanup_owned_staging, _file_sha256, _tree_hashes
-        from ..paths import assert_not_c_drive
-        destination = params.get('destination')
-        if not isinstance(destination, str) or not destination.strip() or not Path(destination).is_absolute():
-            raise DocumentError('请先通过目录选择器选择导出位置')
-        destination = Path(destination)
-        assert_not_c_drive(destination)
-        _assert_no_links(destination)
-        destination = destination.resolve()
-        if destination.exists():
-            raise DocumentError('导出目录已存在；为避免覆盖请使用新的导出目录')
-        draft, channel, resolved, snap, digest = self._frozen(params)
-        spec = platforms.get(draft['platform'])
-        blocking = [i for i in common.check(draft, resolved, spec) if i['severity'] == 'error']
-        if blocking:
-            raise DocumentError('还不能导出：' + '；'.join(i['message'] for i in blocking))
-        token = uuid4().hex
-        staging = destination.parent / (destination.name + '-staging-' + token)
-        identity = None
-        files = []
-        try:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            _assert_no_links(destination.parent)
-            staging.mkdir()
-            stat = staging.stat()
-            identity = (stat.st_dev, stat.st_ino)
-            (staging / '.ice-export-owner').write_text(token, encoding='ascii')
-            image_dir = staging / '图片'
-            image_dir.mkdir()
-            for position, (image, item) in enumerate(zip(draft['images'], resolved), start=1):
-                label = '封面' if position == 1 else _file_name(image['caption'] or '图片')
-                record = {'position': position, 'resource_id': image['resource_id'], 'aspect': image['aspect'],
-                          'source_sha256': item['sha256'], 'source_mime': item['mime'], 'cover': position == 1}
-                if _file_sha256(item['path']) != item['sha256']:
-                    raise DocumentError(f'第 {position} 张图片在导出期间发生变化，请重新导出')
-                box = common.crop_box(item['width'], item['height'], image['aspect'])
-                if box is None:
-                    name = f'{position:02d}-{label}{_SUFFIX[item["mime"]]}'
-                    shutil.copyfile(item['path'], image_dir / name)  # 原图字节，不重压缩
-                    if _file_sha256(image_dir / name) != item['sha256']:
-                        raise DocumentError(f'第 {position} 张图片复制后校验失败')
-                    record.update(derived=False)
-                else:
-                    name, size = self._crop(item, box, image_dir, f'{position:02d}-{label}')
-                    record.update(derived=True, crop_box=list(box), width=size[0], height=size[1])
-                record.update(file='图片/' + name, sha256=_file_sha256(image_dir / name))
-                files.append(record)
-            for name, text in spec.export_texts(draft).items():
-                (staging / name).write_text(text, encoding='utf-8', newline='\n')
-            manifest = {'format': spec.package_version, 'platform': draft['platform'], 'fingerprint': digest,
-                        'rules_version': spec.rules_version, 'exported_at': now_iso(),
-                        'workspace_account_id': self.account_id,
-                        'channel': {'channel_id': channel['channel_id'], 'display_name': channel['display_name'],
-                                    'verified': False, 'note': '本地别名：请在创作者后台手动核对当前登录的账号'},
-                        'draft': {'draft_id': draft['draft_id'], 'revision': draft['revision']},
-                        'source': {'document_id': draft['document_id'], 'version_id': draft['source_version_id'],
-                                   'content_hash': draft['source_content_hash']},
-                        'images': files, 'notices': draft['notices'], 'files': _tree_hashes(staging),
-                        'note': '导出不等于已发表；在创作者后台发表后，请回到应用登记作品链接与时间。'}
-            (staging / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
-                                                   encoding='utf-8', newline='\n')
-            _assert_no_links(staging)
-            if destination.exists():
-                raise DocumentError('导出目录在提交前已存在，请选择新目录')
-            staging.rename(destination)
-            (destination / '.ice-export-owner').unlink()
-        finally:
-            if identity is not None:
-                _cleanup_owned_staging(staging, destination.parent, token, identity)
-        delivery_id = self._record(draft, snap, digest, 'export', str(destination))
-        return {'destination': str(destination), 'delivery_id': delivery_id, 'fingerprint': digest, 'document_id': draft['document_id'],
-                'images': len(files), 'derived_images': sum(1 for f in files if f['derived'])}
-
-    @staticmethod
-    def _crop(item: dict, box: tuple, folder: Path, stem: str) -> tuple[str, tuple[int, int]]:
-        """裁切输出派生文件；原图保持不变。PNG 保持 PNG，其余输出高质量 JPEG。"""
-        from PIL import Image
-        with Image.open(item['path']) as source:
-            cropped = source.crop(box)
-            buffer = io.BytesIO()
-            if item['mime'] == 'image/png':
-                cropped.save(buffer, 'PNG', optimize=True)
-                suffix = '.png'
-            else:
-                cropped.convert('RGB').save(buffer, 'JPEG', quality=92)
-                suffix = '.jpg'
-            size = cropped.size
-        name = stem + suffix
-        (folder / name).write_bytes(buffer.getvalue())
-        return name, size
-
-    def _deliveries(self, draft_id: str) -> list[dict]:
-        rows = self.conn.execute('SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'
-                                 ' channel_id, snapshot_json FROM platform_deliveries WHERE account_id=? AND draft_id=?'
-                                 ' ORDER BY created_at DESC, rowid DESC LIMIT 30', (self.account_id, draft_id)).fetchall()
-        out = []
-        for row in rows:
-            value = {k: row[k] for k in row.keys() if k != 'snapshot_json'}
-            snap = json.loads(row['snapshot_json'])
-            value.update(channel_name=snap.get('channel_name', ''), title=snap.get('title', ''), images=len(snap.get('images') or []))
-            out.append(value)
-        return out
-
-    # ============================================================ 作品登记
-    def _publications(self, draft_id: str) -> list[dict]:
-        rows = self.conn.execute('SELECT * FROM platform_publications WHERE account_id=? AND draft_id=?'
-                                 ' ORDER BY published_at DESC, rowid DESC', (self.account_id, draft_id)).fetchall()
-        return [{k: r[k] for k in r.keys() if k != 'account_id'} for r in rows]
-
-    def publication_register(self, params: dict) -> dict:
-        draft = self._row(params.get('draft_id'))
-        delivered = self.conn.execute('SELECT delivery_id FROM platform_deliveries WHERE account_id=? AND draft_id=?'
-                                      ' ORDER BY created_at DESC, rowid DESC', (self.account_id, draft['draft_id'])).fetchall()
-        if not delivered:
-            raise DocumentError('这份平台稿还没有复制或导出过，请先交付再登记作品')
-        delivery_id = params.get('delivery_id') or delivered[0]['delivery_id']
-        if delivery_id not in {r['delivery_id'] for r in delivered}:
-            raise DocumentError('交付记录与平台稿不一致')
-        url = params.get('url', '')
-        if not isinstance(url, str) or len(url) > 2000 or (url.strip() and not url.strip().startswith(('https://', 'http://'))):
-            raise DocumentError('作品链接需为 http(s) 地址，可留空')
-        published_at = params.get('published_at') or now_iso()
-        try:
-            datetime.fromisoformat(str(published_at))
-        except ValueError:
-            raise DocumentError('发表时间格式无效') from None
-        note = params.get('note', '')
-        if not isinstance(note, str) or len(note) > 500:
-            raise DocumentError('备注最多 500 字')
-        delivery = self.conn.execute('SELECT channel_id FROM platform_deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
-        record_id = new_id('ppub')
-        with self.store.transaction():
-            self.conn.execute('INSERT INTO platform_publications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                              (record_id, self.account_id, draft['document_id'], draft['draft_id'], delivery_id,
-                               draft['platform'], delivery['channel_id'], url.strip(), str(published_at), note.strip(),
-                               'user_registered', 'active', now_iso()))
-        return next(r for r in self._publications(draft['draft_id']) if r['record_id'] == record_id)
-
-    def publication_withdraw(self, params: dict) -> dict:
-        record_id = params.get('record_id')
-        row = self.conn.execute('SELECT draft_id FROM platform_publications WHERE record_id=? AND account_id=?',
-                                (record_id, self.account_id)).fetchone() if isinstance(record_id, str) else None
-        if not row:
-            raise DocumentError('作品登记不存在')
-        with self.store.transaction():
-            self.conn.execute("UPDATE platform_publications SET state='withdrawn' WHERE record_id=? AND account_id=?",
-                              (record_id, self.account_id))
-        return next(r for r in self._publications(row['draft_id']) if r['record_id'] == record_id)

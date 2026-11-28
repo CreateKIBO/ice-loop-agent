@@ -61,9 +61,12 @@ def derive(content: dict, title: str) -> dict:
         notices.append({'block_id': '', 'kind': 'summary',
                         'message': ('作品描述取自文章摘要' if summary else f'作品描述只取了开头 {len(used)} 段')
                         + f'；母稿共 {total} 段文字，其余步骤可写进逐图说明或删去'})
-    skipped = {p['kind'] for p in parts if p['type'] == 'text' and p['kind'] in ('code', 'raw', 'quote')}
-    if 'code' in skipped or 'raw' in skipped:
-        notices.append({'block_id': '', 'kind': 'raw', 'message': '代码/表格/原件没有进入作品描述；需要展示时请制图后加入图集'})
+    labels = {'code': '代码块', 'raw': '表格/原件', 'quote': '引用'}
+    for part in parts:  # 每个没进入描述的特殊块单独说明，并附原文，便于“制图”加入图集
+        if part['type'] == 'text' and part['kind'] in labels and part['text'] and part['text'] not in used:
+            notices.append({'block_id': part['block_id'], 'kind': part['kind'],
+                            'message': f"{labels[part['kind']]}没有进入作品描述；需要展示时可以制成图卡加入图集",
+                            'excerpt': part['text'][:2000], 'in_body': False})
     notices.extend(common.missing_notices(parts))
     return {'title': title.strip()[:STORE_TITLE_MAX], 'body': description, 'topics': [],
             'images': common.ordered_images(content, parts, caption), 'notices': notices}

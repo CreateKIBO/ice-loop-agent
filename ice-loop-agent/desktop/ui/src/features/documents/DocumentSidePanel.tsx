@@ -1,5 +1,6 @@
 // 文章侧栏：AI 助手（P1-01）、排版（B-02）、版本（A-03）、交付与人工发布登记（B-04/C-05）。
 import * as React from "react";
+import { motion } from "motion/react";
 import DOMPurify from "dompurify";
 
 import { Button, Input, SkeletonRows, Spinner } from "../../components/ui";
@@ -15,7 +16,7 @@ import { DocumentVariants } from "./DocumentVariants";
 import { CompatRecordPanel } from "./CompatRecordPanel";
 import { PerfReadout } from "./PerfReadout";
 import { WeChatDraftPanel } from "./WeChatDraftPanel";
-import { PlatformDeliveryPanel } from "./PlatformDeliveryPanel";
+import { PlatformDeliveryPanel } from "./platform/PlatformDeliveryPanel";
 
 type Panel = "assist" | "compare" | "compat" | "perf" | "style" | "versions" | "delivery";
 type Props = {
@@ -239,7 +240,10 @@ function DeliveryTargets(props: Props) {
   return <>
     <div className="ice-delivery-targets" role="radiogroup" aria-label="投稿目标">
       {([["wechat", "公众号"], ["xiaohongshu", "小红书"], ["douyin", "抖音"]] as const).map(([value, label]) =>
-        <button key={value} type="button" role="radio" aria-checked={target === value} onClick={() => setTarget(value)}>{label}</button>)}
+        <button key={value} type="button" role="radio" aria-checked={target === value} onClick={() => setTarget(value)}>
+          {target === value && <motion.span layoutId="ice-delivery-target" className="ice-delivery-targets__pill" aria-hidden="true"
+            transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }} />}
+          <span className="ice-delivery-targets__label">{label}</span></button>)}
     </div>
     {target === "wechat" ? <DeliveryPanel {...props} />
       : <PlatformDeliveryPanel key={target} platform={target} documentId={props.documentId} revision={props.revision} flush={props.flush} />}

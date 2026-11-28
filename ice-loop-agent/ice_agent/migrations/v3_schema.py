@@ -271,3 +271,13 @@ def _platform_field_tests(conn: sqlite3.Connection) -> None:
         " notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
     )
     conn.execute("CREATE INDEX idx_platform_field_tests ON platform_field_tests(account_id, document_id, draft_id, created_at)")
+
+
+@migration(34, "v3.33 平台规则后台实测值：按工作区、平台与适用账号记录实测上限、是否硬限制与核验日期")
+def _platform_rule_overrides(conn: sqlite3.Connection) -> None:
+    conn.execute(  # channel_id='' 表示该平台全部账号；具体账号的实测值优先
+        "CREATE TABLE platform_rule_overrides ("
+        " account_id TEXT NOT NULL, platform TEXT NOT NULL, channel_id TEXT NOT NULL DEFAULT '', rule_key TEXT NOT NULL,"
+        " value INTEGER NOT NULL, hard INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL,"
+        " updated_at TEXT NOT NULL, PRIMARY KEY(account_id, platform, channel_id, rule_key))"
+    )

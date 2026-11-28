@@ -312,7 +312,9 @@ class TestDouyinAlbum(Fixture):
         # 作品描述只取开头段落，并说明其余内容去向；逐图说明取图注
         self.assertIn('先把旧盆浸水半小时', album['body'])
         self.assertNotIn('一周后新叶冒头', album['body'])
-        self.assertEqual({n['kind'] for n in album['notices']}, {'summary', 'raw', 'image_slot'})
+        self.assertEqual({n['kind'] for n in album['notices']}, {'summary', 'code', 'image_slot'})
+        code = next(n for n in album['notices'] if n['kind'] == 'code')
+        self.assertEqual((code['excerpt'], code['in_body']), ('water(day=3)', False))  # 可制成图卡
         self.assertEqual([i['caption'] for i in album['images']], ['换盆前', '根系', '操作', '成品'])
         # 9:16 只在抖音可用；小红书拒绝
         images = [dict(i, aspect='9:16', caption=i['caption'] + '：第一步') if n == 0 else i for n, i in enumerate(album['images'])]

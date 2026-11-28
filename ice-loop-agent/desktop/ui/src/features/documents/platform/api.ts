@@ -22,7 +22,7 @@ export type ChannelAccount = {
 };
 export type DraftImage = { resource_id: string; caption: string; aspect: Aspect };
 export type DraftIssue = { severity: "error" | "warning" | "info"; kind: string; message: string; position: number };
-export type DraftNotice = { block_id: string; kind: string; message: string };
+export type DraftNotice = { block_id: string; kind: string; message: string; excerpt?: string; in_body?: boolean };
 export type SourceStatus = {
   version_id: string; created_at: string; title: string; latest_version_id: string | null; latest_created_at: string | null;
   outdated: boolean; ignored: boolean; unversioned_changes: boolean; document_revision: number;
