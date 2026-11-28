@@ -13,7 +13,7 @@ type Preview = { items: Item[]; ready: boolean; configured: boolean; secret_set:
   group: { media_id: string; synced_at: string; current: boolean } | null;
   unknown_operation: { op_id: string; created_at: string } | null };
 type Result = { media_id?: string; action?: "created" | "updated" | "recreated"; count?: number; warnings?: string[]; note?: string;
-  conflict?: boolean; needs_check?: boolean; message?: string };
+  conflict?: boolean; unverified?: boolean; needs_check?: boolean; message?: string };
 
 const ACTION = { created: "已新建多图文草稿", updated: "已更新多图文草稿", recreated: "已重新建多图文草稿" } as const;
 export const GROUP_LIMIT = 8;
@@ -53,7 +53,12 @@ export function WeChatGroupDialog({ open, documentIds, onClose, onDone }: {
         detail: [result.note, ...(result.warnings ?? [])].filter(Boolean).join("；") });
       if (here()) onDone();
     } catch (error) {
-      if (here()) toast.error({ title: "没有同步到草稿箱", detail: (error as Error).message });
+      if (here()) {
+        const detail = (error as Error).message;
+        if (detail.includes("结果未知")) toast.warning({ title: "多图文同步结果未知，请核对草稿箱", detail });
+        else toast.error({ title: "没有同步到草稿箱", detail });
+      }
+      void queryClient.invalidateQueries({ queryKey: ["ice", owner, "wechat.status"] });
       void queryClient.invalidateQueries({ queryKey: ["ice", owner, "wechat.group_preview"] });
     } finally { if (alive.current) setBusy(false); }
   };
@@ -100,7 +105,7 @@ export function WeChatGroupDialog({ open, documentIds, onClose, onDone }: {
         {pending?.needs_check && <Banner tone="warning" title="上次同步结果未知">{pending.message}
           <div className="ice-doc-row"><Button size="sm" onClick={() => void sync({ checked_unknown: true })}>我已核对，继续同步</Button>
             <Button size="sm" variant="ghost" onClick={() => setPending(null)}>稍后</Button></div></Banner>}
-        {pending?.conflict && <Banner tone="warning" title="后台草稿被修改过">{pending.message}
+        {pending?.conflict && <Banner tone="warning" title={pending.unverified ? "后台内容尚未确认" : "后台草稿被修改过"}>{pending.message}
           <div className="ice-doc-row"><Button size="sm" onClick={() => void sync({ mode: "new" })}>另建一篇草稿</Button>
             <Button size="sm" variant="ghost" className="ice-doc-danger-text" onClick={() => void sync({ mode: "overwrite" })}>用当前版本覆盖</Button>
             <Button size="sm" variant="ghost" onClick={() => setPending(null)}>取消</Button></div></Banner>}

@@ -37,7 +37,7 @@ async function run() {
       <div id="home"><ArticleHome/></div>
       <div id="side" className="ice-doc-side" style={{position:'static',display:'flex',height:600}}><DocumentSidePanel panel="delivery" onPanel={()=>{}} documentId="d0" style={DEFAULT_STYLE} onStyle={()=>{}}
         revision={()=>1} flush={async()=>{}} commitVersion={async()=>({version_id:'v2',created:true})} unversioned={false} onRestored={()=>{}} detail={detail} assist={{}}/></div>
-      <div id="prose" className="ice-doc-layout" style={{'--doc-gap':'16px',display:'block'}}><div className="ice-doc-prose"><div className="ice-doc-group"><div className="ice-doc-group__grid"/></div><p>下一段</p></div></div>
+      <div id="prose" className="ice-doc-layout" style={{'--doc-gap':'16px',display:'block'}}><div className="ice-doc-prose"><div className="ice-doc-group"><div className="ice-doc-group__grid" style={{gridTemplateColumns:'repeat(2, minmax(0,1fr))'}}>{[1,2,3].map(i=><figure key={i} className="ice-doc-group__cell"><img alt={'布局样本'+i} src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR1cAAAAASUVORK5CYII="/></figure>)}</div></div><p>下一段</p></div></div>
       <Toaster/></QueryClientProvider>);
   `, resolveDir: path.join(ui, 'src'), loader: 'tsx' }, bundle: true, outfile: path.join(folder, 'app.js'), jsx: 'automatic', logLevel: 'silent' });
   server = http.createServer((req, res) => {
@@ -87,6 +87,13 @@ async function run() {
   const group = await page.locator('#prose .ice-doc-group').evaluate(el => { const s = getComputedStyle(el); return { display: s.display, bottom: s.marginBottom }; });
   assert.deepEqual(group, { display: 'block', bottom: '16px' });
   report.checks.image_group_style = true;
+  const grid=page.locator('#prose .ice-doc-group__grid');
+  const rowCount=()=>grid.locator('figure').evaluateAll(els=>new Set(els.map(el=>Math.round(el.getBoundingClientRect().top))).size);
+  assert.equal(await rowCount(),2,'two columns should wrap the third image');
+  await grid.evaluate(el=>{el.style.gridTemplateColumns='repeat(3,minmax(0,1fr))';});
+  assert.equal(await rowCount(),1,'three columns should keep all three images together');
+  report.checks.image_group_two_and_three_columns=true;
+
 
   // 窄窗口：起步卡片两列，页面不横向溢出，文章列表在一屏内出现
   await page.setViewportSize({ width: 560, height: 800 });
@@ -95,6 +102,20 @@ async function run() {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
   assert.ok(await home.locator('.ice-doc-list').evaluate(el => el.getBoundingClientRect().top) < 800);
   report.checks.narrow_home = true;
+  for (const width of [360, 320]) {
+    await page.setViewportSize({width, height:800});
+    const dimensions = await home.evaluate(el => ({scroll:el.scrollWidth,client:el.clientWidth}));
+    assert.ok(dimensions.scroll<=dimensions.client+1, 'home content overflows at '+width+': '+JSON.stringify(dimensions));
+    assert.equal(await body.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+  }
+  report.checks.small_home_and_side = true;
+  await page.setViewportSize({width:1200,height:900});
+  await home.evaluate(el=>{el.style.width='480px';});
+  assert.equal(await home.evaluate(el=>el.scrollWidth>el.clientWidth+1),false,'home must adapt to its column, not just the window width');
+  report.checks.narrow_column_in_wide_window = true;
+
+  await home.evaluate(el=>{el.style.width='';});
+  await page.screenshot({path:path.join(folder,'success.png'),fullPage:true});
   assert.deepEqual(report.errors, []);
 }
 run().catch(async error => {

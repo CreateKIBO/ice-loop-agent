@@ -16,7 +16,7 @@ type Status = { configured: boolean; appid: string; secret_set: boolean; last_ch
   groups?: { group_key: string; media_id: string; synced_at: string; position: number; document_ids: string[]; current: boolean;
     members: { document_id: string; title: string; available: boolean }[] }[] };
 type SyncResult = { media_id?: string; action?: "created" | "updated" | "recreated"; version_id?: string; uploaded?: number; reused?: number;
-  warnings?: string[]; note?: string; conflict?: boolean; needs_check?: boolean; message?: string; synced_at?: string };
+  warnings?: string[]; note?: string; conflict?: boolean; unverified?: boolean; needs_check?: boolean; message?: string; synced_at?: string };
 
 export type WeChatStatus = Status;
 
@@ -91,7 +91,14 @@ export function WeChatDraftPanel({ documentId, versionId, title, complete, onSyn
       if (!here()) { toast.info({ title: `「${title}」已同步到草稿箱`, detail: "同步在离开前已开始，属于原公众号。" }); return; }
       onSynced(result.version_id ?? versionId);
       toast.success({ title: ACTION[result.action ?? "created"], detail: [result.note, ...(result.warnings ?? [])].filter(Boolean).join("；") });
-    } catch (error) { if (here()) toast.error({ title: "没有同步到草稿箱", detail: (error as Error).message }); }
+    } catch (error) {
+      void queryClient.invalidateQueries({ queryKey: ["ice", owner, "wechat.status"] });
+      if (here()) {
+        const detail = (error as Error).message;
+        if (detail.includes("结果未知")) toast.warning({ title: "同步结果未知，请核对草稿箱", detail });
+        else toast.error({ title: "没有同步到草稿箱", detail });
+      }
+    }
     finally { if (alive.current) setBusy(false); }
   };
   const draft = status.data?.draft;
@@ -124,10 +131,13 @@ export function WeChatDraftPanel({ documentId, versionId, title, complete, onSyn
           </li>;
         })}
       </ul>}
+      {status.data?.unknown_operation && !pending && <Banner tone="warning" title="上次同步结果未知">
+        上次写入没有取得确认。请先到公众号后台草稿箱核对，再继续同步。
+      </Banner>}
       {pending?.needs_check && <Banner tone="warning" title="上次同步结果未知">{pending.message}
         <div className="ice-doc-row"><Button size="sm" onClick={() => void sync({ checked_unknown: true })}>我已核对，继续同步</Button>
           <Button size="sm" variant="ghost" onClick={() => setPending(null)}>稍后</Button></div></Banner>}
-      {pending?.conflict && <Banner tone="warning" title="后台草稿被修改过">{pending.message}
+      {pending?.conflict && <Banner tone="warning" title={pending.unverified ? "后台内容尚未确认" : "后台草稿被修改过"}>{pending.message}
         <div className="ice-doc-row"><Button size="sm" onClick={() => void sync({ mode: "new" })}>另建一篇草稿</Button>
           <Button size="sm" variant="ghost" className="ice-doc-danger-text" onClick={() => void sync({ mode: "overwrite" })}>用当前版本覆盖</Button>
           <Button size="sm" variant="ghost" onClick={() => setPending(null)}>取消</Button></div></Banner>}

@@ -316,9 +316,12 @@ class WeChatDrafts:
                 action = 'recreated'
             else:
                 changed = existing['remote_text_hash'] and remote_fingerprint(remote.get('content', '')) != existing['remote_text_hash']
-                if changed and mode == 'auto':
-                    return {'conflict': True, 'media_id': existing['media_id'], 'synced_at': existing['synced_at'],
-                            'message': '上次同步后，后台草稿的正文被修改过。可以另建一篇草稿，或用当前版本覆盖后台草稿。'}
+                unverified = not existing['remote_text_hash']
+                if (changed or unverified) and mode == 'auto':
+                    return {'conflict': True, 'unverified': unverified, 'media_id': existing['media_id'], 'synced_at': existing['synced_at'],
+                            'message': ('上次写入后没有取得后台内容的校验记录，无法确认后台是否被修改。'
+                                        if unverified else '上次同步后，后台草稿的正文被修改过。')
+                                       + '可以另建一篇草稿，或确认后用当前版本覆盖后台草稿。'}
                 media_id, action = existing['media_id'], 'updated'
         op = self._op_start(document_id, appid, 'draft_update' if media_id else 'draft_add',
                             {'version_id': rendered['version_id'], 'delivery_hash': rendered['delivery_hash'], 'media_id': media_id or ''})
@@ -336,7 +339,7 @@ class WeChatDrafts:
             fingerprint = remote_fingerprint(remote.get('content', '')) if remote else ''
         except WeChatError:
             fingerprint = ''
-            warnings.append('草稿已写入，但回读失败；下次同步不会检查后台改动')
+            warnings.append('草稿已写入，但回读失败；下次同步需确认后再覆盖后台草稿')
         synced_at = now_iso()
         with self.store.transaction():
             self.store.conn.execute('INSERT OR REPLACE INTO wechat_drafts VALUES (?,?,?,?,?,?,?,?)',
@@ -474,9 +477,12 @@ class WeChatDrafts:
                 changed = len(remote) != len(stored) or any(
                     m.get('remote_text_hash') and remote_fingerprint(r.get('content', '')) != m['remote_text_hash']
                     for r, m in zip(remote, stored))
-                if changed and mode == 'auto':
-                    return {'conflict': True, 'media_id': existing['media_id'], 'synced_at': existing['synced_at'],
-                            'message': '上次同步后，后台这篇多图文被修改过（正文改动或篇目增减）。可以另建一篇草稿，或用当前版本覆盖。'}
+                unverified = any(not member.get('remote_text_hash') for member in stored)
+                if (changed or unverified) and mode == 'auto':
+                    return {'conflict': True, 'unverified': unverified, 'media_id': existing['media_id'], 'synced_at': existing['synced_at'],
+                            'message': ('上次写入后没有取得完整的后台校验记录，无法确认多图文是否被修改。'
+                                        if unverified else '上次同步后，后台这篇多图文被修改过（正文改动或篇目增减）。')
+                                       + '可以另建一篇草稿，或确认后用当前版本覆盖。'}
                 if len(remote) != len(stored):  # 篇目被增减：接口不能按位置覆盖，只能另建
                     warnings.append('后台草稿的篇目数已变化，不能逐篇覆盖，已另建一篇')
                     action = 'recreated'
@@ -533,7 +539,7 @@ class WeChatDrafts:
             remote = client.draft_items(media_id) or []
         except WeChatError:
             remote = []
-            warnings.append('草稿已写入，但回读失败；下次同步不会检查后台改动')
+            warnings.append('草稿已写入，但回读失败；下次同步需确认后再覆盖后台草稿')
         old = (existing or {}).get('members') or []
         saved = []
         for i, m in enumerate(members):

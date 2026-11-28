@@ -89,9 +89,14 @@ def urllib_transport(method: str, url: str, *, body: bytes | None = None, header
         raise WeChatError('network', f'连接微信接口失败：{getattr(error, "reason", error)}', raw=str(error),
                           outcome=UNKNOWN_OUTCOME) from error
     try:
-        return json.loads(raw.decode('utf-8'))
+        data = json.loads(raw.decode('utf-8'))
     except (UnicodeDecodeError, ValueError) as error:
-        raise WeChatError('format', '微信接口返回了无法识别的内容', raw=raw[:200].decode('utf-8', 'replace')) from error
+        # A successful HTTP response is not proof that a draft write failed.
+        raise WeChatError('format', '微信接口返回了无法识别的内容',
+                          raw=raw[:200].decode('utf-8', 'replace'), outcome=UNKNOWN_OUTCOME) from error
+    if not isinstance(data, dict):
+        raise WeChatError('format', '微信接口返回了无法识别的内容', outcome=UNKNOWN_OUTCOME)
+    return data
 
 
 _TOKENS: dict[str, tuple[str, float]] = {}
@@ -108,9 +113,18 @@ class WeChatClient:
 
     # ------------------------------------------------------------ 基础
     def _check(self, data: dict) -> dict:
+        if not isinstance(data, dict):
+            raise WeChatError('format', '微信接口返回了无法识别的内容', outcome=UNKNOWN_OUTCOME)
         code = data.get('errcode', 0)
+        if isinstance(code, str) and code.lstrip('-').isdigit():
+            try:
+                code = int(code)
+            except ValueError as error:
+                raise WeChatError('format', '微信接口返回了无效的状态码', outcome=UNKNOWN_OUTCOME) from error
+        if isinstance(code, bool) or not isinstance(code, int):
+            raise WeChatError('format', '微信接口返回了无效的状态码', outcome=UNKNOWN_OUTCOME)
         if code:
-            raise WeChatError(code, explain(int(code), str(data.get('errmsg', ''))), raw=str(data.get('errmsg', ''))[:300])
+            raise WeChatError(code, explain(code, str(data.get('errmsg', ''))), raw=str(data.get('errmsg', ''))[:300])
         return data
 
     def token(self, *, force: bool = False) -> str:
@@ -146,11 +160,13 @@ class WeChatClient:
         else:
             body = json.dumps(payload or {}, ensure_ascii=False).encode('utf-8')
             headers = {'Content-Type': 'application/json; charset=utf-8'}
-        data = self.transport('POST', url, body=body, headers=headers)
-        if data.get('errcode') in (40001, 42001) and retry:  # 凭据被其他地方刷新：重取一次
-            _TOKENS.pop(self._cache_key, None)
-            return self._call(path, payload=payload, files=files, query=query, retry=False)
-        return self._check(data)
+        try:
+            return self._check(self.transport('POST', url, body=body, headers=headers))
+        except WeChatError as error:
+            if error.code in (40001, 42001) and retry:  # Explicit auth rejection: refresh once, never retry uncertain writes.
+                _TOKENS.pop(self._cache_key, None)
+                return self._call(path, payload=payload, files=files, query=query, retry=False)
+            raise
 
     # ------------------------------------------------------------ 接口
     def upload_content_image(self, filename: str, content: bytes, mime: str) -> str:
@@ -169,13 +185,15 @@ class WeChatClient:
         """新建草稿；传列表即多图文（最多 8 篇，第一篇为头条）。"""
         articles = article if isinstance(article, list) else [article]
         media_id = self._call('/cgi-bin/draft/add', payload={'articles': articles}).get('media_id')
-        if not media_id:
+        if not isinstance(media_id, str) or not media_id.strip():
             raise WeChatError('format', '创建草稿后没有拿到草稿 ID', outcome=UNKNOWN_OUTCOME)
         return media_id
 
     def draft_update(self, media_id: str, article: dict, index: int = 0) -> None:
         """接口一次只更新一篇（按位置）；不能增删或调整多图文的篇目顺序。"""
-        self._call('/cgi-bin/draft/update', payload={'media_id': media_id, 'index': index, 'articles': article})
+        result = self._call('/cgi-bin/draft/update', payload={'media_id': media_id, 'index': index, 'articles': article})
+        if result.get('errcode') not in (0, '0'):
+            raise WeChatError('format', '更新草稿后没有拿到成功确认', outcome=UNKNOWN_OUTCOME)
 
     def draft_items(self, media_id: str) -> list[dict] | None:
         """草稿里的全部文章；草稿不存在（已在后台删除）时返回 None。"""
@@ -185,7 +203,10 @@ class WeChatClient:
             if error.code == 40007:
                 return None
             raise
-        return list(data.get('news_item') or [])
+        items = data.get('news_item')
+        if not isinstance(items, list) or not items or not all(isinstance(item, dict) for item in items):
+            raise WeChatError('format', '读取草稿后没有拿到有效的文章列表，请重试')
+        return items
 
     def draft_get(self, media_id: str) -> dict | None:
         """草稿不存在（已在后台删除）时返回 None。"""

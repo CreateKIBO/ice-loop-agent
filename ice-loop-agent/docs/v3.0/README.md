@@ -33,6 +33,7 @@ v3 的方向与范围见 [开发报告](../上线准备/工作台优先转向-�
 | v3.25 | [编辑器里的多图文状态与发布授权草案](v3.25-多图文状态与发布授权草案.md) | §29 |
 | v3.26 | [编辑器优化与封面裁切保存修复](v3.26-编辑器优化.md) · **[后续迭代规划](后续迭代规划-2026-11-08.md)** | §30 |
 | v3.27 | [整体检查与优化](v3.27-整体检查与优化.md) | §31 |
+| v3.28 | [整体复验与同步可靠性](v3.28-整体复验与同步可靠性.md)：真实库编辑器/布局复验、异常回执对账、回读失败保护 | §33 |
 
 > 验收清单章节号以清单本身为准；早期版本合并在 §10 之前的章节里。
 
@@ -55,7 +56,7 @@ v3 的方向与范围见 [开发报告](../上线准备/工作台优先转向-�
 python -m unittest tests.test_v3_documents tests.test_v3_ops tests.test_v3_assist tests.test_v3_generation \
   tests.test_v3_longimage tests.test_v3_compat tests.test_v3_perf tests.test_v3_trial tests.test_v3_delete \
   tests.test_v3_skill_packages tests.test_v3_skill_scope tests.test_v3_conversation_skills tests.test_v3_list_cache \
-  tests.test_v3_skill_files tests.test_v3_skill_conflicts tests.test_v3_field_report tests.test_v3_wechat_drafts tests.test_writing_skills
+  tests.test_v3_skill_files tests.test_v3_skill_conflicts tests.test_v3_field_report tests.test_v3_wechat_drafts tests.test_v3_wechat_response_outcomes tests.test_writing_skills
 node desktop/tests/documents-browser.cjs
 node desktop/tests/skills-settings-browser.cjs
 node desktop/tests/skills-packages-browser.cjs

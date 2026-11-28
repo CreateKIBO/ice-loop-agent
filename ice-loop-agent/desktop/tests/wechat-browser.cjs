@@ -21,13 +21,19 @@ async function run() {
     window.ice={request:async(method,p)=>{
       window.calls.push({method,p:structuredClone(p)});
       if(method==='wechat.status')return {configured:true,appid:'wx1234567890abcdef',secret_set:true,last_check_at:null,last_check_ok:null,last_check_message:'',
-        draft:null,unknown_operation:null,groups:p.document_id?[{group_key:'g1',media_id:'MEDIA-GROUP-123456',synced_at:'2026-11-08T03:00:00Z',position:2,
+        draft:null,unknown_operation:window.unknownSingleOperation??null,groups:p.document_id?[{group_key:'g1',media_id:'MEDIA-GROUP-123456',synced_at:'2026-11-08T03:00:00Z',position:2,
           document_ids:['doc-a','doc-b'],current:false,members:[{document_id:'doc-a',title:'头条文章',available:true},{document_id:'doc-b',title:'第二篇',available:true}]}]:undefined};
       if(method==='wechat.group_preview')return {ready:!p.document_ids.includes('doc-c'),configured:true,secret_set:true,unknown_operation:null,
         group:p.document_ids.join()==='doc-a,doc-b'?{media_id:'MEDIA-GROUP-123456',synced_at:'2026-11-08T03:00:00Z',current:false}:null,
         items:p.document_ids.map(id=>({document_id:id,title:titles[id],version_id:'v-'+id,version_created_at:'2026-11-08T02:00:00Z',
           unversioned:id==='doc-b',problem:id==='doc-c'?'没有封面：在“文章设置”里指定，或在正文里放一张图':''}))};
       if(method==='wechat.group_sync')return window.syncResults.shift()??{media_id:'MEDIA-NEW',action:'created',count:p.document_ids.length,warnings:[],note:'已同步'};
+      if(method==='wechat.draft_sync'){
+        if(window.failSingle){window.unknownSingleOperation={op_id:'test-unknown',created_at:'2026-11-15T00:00:00Z'};throw Error('写入没有取得确认；结果未知，请到后台草稿箱核对后再同步');}
+        if(window.singleUnverified)return{conflict:true,unverified:true,message:'无法确认后台内容是否被修改'};
+        if(window.unknownSingleOperation&&!p.checked_unknown)return{needs_check:true,message:'请核对后台再继续'};
+        return{media_id:'SINGLE1',action:'created',version_id:p.version_id};
+      }
       if(method==='documents.image_view')return {resource_id:p.resource_id,title:'封面',width:400,height:100,mime:'image/png',size:68,ok:true,
         preview:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR1cAAAAASUVORK5CYII='};
       if(method==='documents.list')return {documents:[],legacy:[],account_id:'wx-fixture'};
@@ -119,6 +125,27 @@ async function run() {
   await page.setViewportSize({ width: 420, height: 800 });
   const overflow = await second.evaluate(el => el.scrollWidth > el.clientWidth + 1);
   assert.equal(overflow, false); report.checks.narrow_no_overflow = true;
+  await second.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.setViewportSize({width:1160,height:900});
+  const statusBefore=(await calls('wechat.status')).length;
+  await page.evaluate(()=>window.failSingle=true);
+  await panel.getByRole('button',{name:'同步到草稿箱',exact:true}).click();
+  await page.getByText('同步结果未知，请核对草稿箱',{exact:true}).waitFor();
+  await panel.getByText('上次同步结果未知',{exact:true}).waitFor();
+  assert.ok((await calls('wechat.status')).length>statusBefore);
+  assert.equal((await calls('wechat.draft_sync')).length,1,'uncertain write must not be retried automatically');
+  report.checks.unknown_result_refreshes_status = true;
+  await page.evaluate(()=>window.failSingle=false);
+  await panel.getByRole('button',{name:'同步到草稿箱',exact:true}).click();
+  await panel.getByRole('button',{name:'我已核对，继续同步',exact:true}).waitFor();
+  report.checks.unknown_result_requires_confirmation = true;
+  await page.evaluate(()=>window.singleUnverified=true);
+  await panel.getByRole('button',{name:'我已核对，继续同步',exact:true}).click();
+  await panel.getByText('后台内容尚未确认',{exact:true}).waitFor();
+  assert.equal(await panel.getByText('后台草稿被修改过',{exact:true}).count(),0);
+  report.checks.unverified_readback_is_not_reported_as_remote_edit = true;
+
+  await page.screenshot({path:path.join(folder,'success.png'),fullPage:true});
   assert.deepEqual(report.errors, []);
 }
 run().catch(async error => {
