@@ -324,7 +324,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
         {draft.issues.length > 0 && <ul className="ice-doc-issues">{draft.issues.map((issue, index) =>
           <li key={index} data-severity={issue.severity}>{issue.position
             ? <button type="button" className="ice-link-btn" onClick={() => locate(issue.position)}>{issue.message}</button> : issue.message}
-            {issue.kind === "body_long" && <div className="ice-doc-row"><SplitPanel draft={draft} settled={settled}
+            {issue.kind === "body_long" && <div className="ice-doc-row"><SplitPanel key={draft.rules_version} draft={draft} settled={settled}
               onDone={result => { accept(result.draft); onChanged(); }} /></div>}
             {issue.kind === "no_image" && <div className="ice-doc-row"><Button size="sm" variant="ghost" onClick={() => setCard("open")}>用图卡把文字做成图片</Button></div>}
           </li>)}</ul>}

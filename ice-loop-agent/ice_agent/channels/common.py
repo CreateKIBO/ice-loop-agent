@@ -12,6 +12,7 @@ from typing import Any, Callable
 from ..documents.schema import DocumentError, iter_blocks, plain_text_of
 from ..domain.types import sha256_json
 
+MAX_ACTIVE_DRAFTS = 30
 STORE_TITLE_MAX = 100
 STORE_BODY_MAX = 20000
 STORE_TOPICS_MAX = 30
@@ -237,7 +238,7 @@ def check(draft: dict, resolved: list[dict], spec: Spec, rules: dict | None = No
     body_len = len(compose_text(draft['body'], draft['topics']))
     if not draft['body'].strip():
         issue('warning', 'body_empty', f'{spec.body_label}为空')
-    elif body_len > rules['body_max']['value']:
+    if body_len > rules['body_max']['value']:
         severity, message = _over(rules['body_max'], f'{spec.body_label}含话题', f' {body_len} 字')
         issue(severity, 'body_long', message + '；可以用“拆篇”按段落分成几篇')
     if len(draft['topics']) > rules['topics_max']['value']:

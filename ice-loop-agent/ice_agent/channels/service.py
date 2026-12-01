@@ -152,13 +152,16 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
                                     version['content_hash'], derived, edited)
         return self._view(self._row(draft_id))
 
+    def _active_draft_count(self, document_id: str) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM platform_drafts WHERE account_id=? AND document_id=? AND state='active'",
+            (self.account_id, document_id)).fetchone()[0]
+
     def _insert(self, document_id: str, platform: str, channel_id: str, version_id: str, content_hash: str,
                 fields: dict, edited: dict) -> str:
         """调用方负责事务。一篇文章最多保留 30 份有效平台稿。"""
-        count = self.conn.execute("SELECT COUNT(*) FROM platform_drafts WHERE account_id=? AND document_id=? AND state='active'",
-                                  (self.account_id, document_id)).fetchone()[0]
-        if count >= 30:
-            raise DocumentError('一篇文章最多保留 30 份平台稿，请先归档不用的稿件')
+        if self._active_draft_count(document_id) >= common.MAX_ACTIVE_DRAFTS:
+            raise DocumentError(f'一篇文章最多保留 {common.MAX_ACTIVE_DRAFTS} 份平台稿，请先归档不用的稿件')
         now = now_iso()
         draft_id = new_id('pdraft')
         self.conn.execute('INSERT INTO platform_drafts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
