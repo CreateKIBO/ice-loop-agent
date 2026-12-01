@@ -21,6 +21,7 @@ from .accounts import AccountsMixin
 from .common import IMAGE_SUFFIX
 from .delivery import DeliveryMixin
 from .rules import RulesMixin
+from .source_updates import SourceUpdatesMixin
 from .split import SplitMixin
 
 PREVIEW_BATCH = 60
@@ -34,7 +35,7 @@ class DraftConflict(DocumentError):
         self.server = server
 
 
-class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
+class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, SourceUpdatesMixin):
     """平台稿服务门面：账号、规则、拆篇、交付与登记分在各自模块（mixin），这里是平台稿本身。"""
 
     def __init__(self, service: Any, store: Any, account: dict):
@@ -71,19 +72,6 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
             except (ValueError, OSError):
                 out.append({'ok': False})
         return out
-
-    def _source_status(self, draft: dict) -> dict:
-        document = self.documents.docs.get(draft['document_id'])
-        source = self.documents.docs.version(draft['document_id'], draft['source_version_id'], content=False)
-        head = document.get('head_version') or {}
-        outdated = bool(head) and head['version_id'] != draft['source_version_id'] \
-            and head['content_hash'] != draft['source_content_hash']
-        return {'version_id': source['version_id'], 'created_at': source['created_at'], 'title': source['title'],
-                'latest_version_id': head.get('version_id'), 'latest_created_at': head.get('created_at'),
-                'outdated': outdated and head.get('version_id') != draft.get('ignored_version_id'),
-                'ignored': outdated and head.get('version_id') == draft.get('ignored_version_id'),
-                'unversioned_changes': bool(document['unversioned_changes']), 'document_revision': document['revision'],
-                'document_title': document['title'], 'document_lifecycle': document['lifecycle']}
 
     def _view(self, draft: dict, *, history: bool = True) -> dict:
         spec = platforms.get(draft['platform'])
@@ -174,6 +162,8 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
     # ------------------------------------------------ 原文段落（供作者插入正文）
     def source_paragraphs(self, params: dict) -> list[dict]:
         draft = self._row(params.get('draft_id'))
+        if params.get('source_version_id', draft['source_version_id']) != draft['source_version_id']:
+            raise DocumentError('平台稿的来源版本已变化，请重新载入')
         version = self.documents.docs.version(draft['document_id'], draft['source_version_id'])
         return [{'block_id': p['block_id'], 'kind': p['kind'], 'text': p['text'][:4000]}
                 for p in common.read_blocks(version['content']) if p['type'] == 'text' and p['text']][:300]
@@ -274,65 +264,3 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
         for image in platforms.get(draft['platform']).derive(version['content'], version['title'])['images']:
             seen.setdefault(image['resource_id'], image)
         return list(seen.values())
-
-    # ------------------------------------------------ 母稿更新：逐份对照、选择采纳
-    def source_compare(self, params: dict) -> dict:
-        draft = self._row(params.get('draft_id'))
-        version = self.documents._frozen_version({'document_id': draft['document_id'], 'base_revision': params.get('base_revision')})
-        spec = platforms.get(draft['platform'])
-        derived = spec.derive(version['content'], version['title'])
-        derived['images'] = self._usable(derived)
-        base = self.documents.docs.version(draft['document_id'], draft['source_version_id'])
-        before = spec.derive(base['content'], base['title'])
-        return {'draft_id': draft['draft_id'], 'revision': draft['revision'], 'version_id': version['version_id'],
-                'version_created_at': version['created_at'], 'same_source': version['version_id'] == draft['source_version_id']
-                or version['content_hash'] == draft['source_content_hash'],
-                'candidate': {k: derived[k] for k in ('title', 'body', 'images')}, 'notices': derived['notices'],
-                'current': {k: draft[k] for k in ('title', 'body', 'images')}, 'edited': draft['edited'],
-                'changed': {k: [i['resource_id'] for i in before[k]] != [i['resource_id'] for i in derived[k]]
-                            if k == 'images' else before[k] != derived[k] for k in ('title', 'body', 'images')}}
-
-    def source_adopt(self, params: dict) -> dict:
-        fields = params.get('fields')
-        if not isinstance(fields, list) or not fields or not set(fields) <= {'title', 'body', 'images'}:
-            raise DocumentError('请选择要采纳的内容：标题、正文或图片')
-        with self.store.transaction():
-            draft = self._row(params.get('draft_id'))
-            self._check_revision(draft, params.get('revision'))
-            version = self.documents.docs.version(draft['document_id'], str(params.get('version_id', '')))
-            derived = platforms.get(draft['platform']).derive(version['content'], version['title'])
-            derived['images'] = self._usable(derived)
-            values: dict = {'source_version_id': version['version_id'], 'source_content_hash': version['content_hash'],
-                            'ignored_version_id': None}
-            edited = dict(draft['edited'])
-            if 'title' in fields:
-                values['title'] = derived['title']
-                edited.pop('title', None)
-            if 'body' in fields:
-                values['body'] = derived['body']
-                values['notices'] = derived['notices']
-                edited.pop('body', None)
-            if 'images' in fields:
-                # 保留作者为同一张原图设定的裁切比例（按出现先后对应）。
-                aspects: dict[str, list[str]] = {}
-                for image in draft['images']:
-                    aspects.setdefault(image['resource_id'], []).append(image['aspect'])
-                images = []
-                for image in derived['images']:
-                    kept = aspects.get(image['resource_id'])
-                    images.append({**image, 'aspect': kept.pop(0) if kept else image['aspect']})
-                values['images'] = images
-                edited.pop('images', None)
-            values['edited'] = edited
-            self._write(draft['draft_id'], values)
-        return self._view(self._row(draft['draft_id']))
-
-    def source_ignore(self, params: dict) -> dict:
-        """继续使用旧版本：不再提示这一次母稿更新（之后再有新版本仍会提示）。"""
-        with self.store.transaction():
-            draft = self._row(params.get('draft_id'))
-            self._check_revision(draft, params.get('revision'))
-            version = self.documents.docs.version(draft['document_id'], str(params.get('version_id', '')), content=False)
-            self.conn.execute('UPDATE platform_drafts SET ignored_version_id=? WHERE draft_id=? AND account_id=?',
-                              (version['version_id'], draft['draft_id'], self.account_id))
-        return self._view(self._row(draft['draft_id']))

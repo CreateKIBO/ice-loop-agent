@@ -39,7 +39,10 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
   const [picker, setPicker] = React.useState(false);
   const [compare, setCompare] = React.useState<SourceCompare | null>(null);
   const [card, setCard] = React.useState<{ template: CardTemplate; text: string; title?: string } | null | "open">(null);
-  const [paragraphs, setParagraphs] = React.useState<Array<{ block_id: string; kind: string; text: string }> | null>(null);
+  type Paragraph = { block_id: string; kind: string; text: string };
+  const [sourceRows, setSourceRows] = React.useState<{ version: string; rows: Paragraph[] } | null>(null);
+  const sourceVersion = draft?.source_version_id;
+  const paragraphs = sourceRows && sourceVersion === sourceRows.version ? sourceRows.rows : null;
   const [showParagraphs, setShowParagraphs] = React.useState(false);
   const bodyRef = React.useRef<HTMLTextAreaElement>(null);
   // 图片缩略图：按资源缓存，一次最多 60 张。
@@ -52,6 +55,15 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
     } catch { /* 缩略图失败不影响编辑，图片仍按名称显示 */ }
   }, [here, previews]);
   React.useEffect(() => { if (local) void ensurePreviews(local.images.map(i => i.resource_id)); }, [local, ensurePreviews]);
+
+  React.useEffect(() => {
+    if (!showParagraphs || !sourceVersion) return;
+    let active = true;
+    docRpc<Paragraph[]>("channels.source_paragraphs", { draft_id: draftId, source_version_id: sourceVersion })
+      .then(rows => { if (active && here()) setSourceRows({ version: sourceVersion, rows }); })
+      .catch(problem => { if (active && here()) toast.error({ title: "没有读取原文", detail: problem.message }); });
+    return () => { active = false; };
+  }, [showParagraphs, sourceVersion, draftId, here]);
 
   if (error != null) return <ErrorNote error={error} onRetry={() => void reload()} retryLabel="重新载入平台稿" />;
   if (!draft || !local) return <div className="ice-doc-center"><Spinner /></div>;
@@ -130,11 +142,15 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
     toast.info({ title: `请核对后台登录的是「${draft.channel.display_name}」`, detail: "应用不知道你在创作者后台登录了哪个号；上传前请先确认账号。" });
   };
   const startCompare = async () => {
-    setBusy("compare");
+    setBusy("compare"); setCompare(null);
     try {
-      await settled(); await flush();
+      const current = await settled(); await flush();
       const value = await docRpc<SourceCompare>("channels.source_compare", { draft_id: draftId, base_revision: revision() });
-      if (here()) setCompare(value);
+      if (here() && current.revision !== value.revision) await reload();
+      if (here()) {
+        setCompare(value);
+        void ensurePreviews(value.candidate.images.map(image => image.resource_id));
+      }
     } catch (problem) { if (here()) toast.error({ title: "没有取到母稿更新", detail: (problem as Error).message }); }
     finally { if (here()) setBusy(null); }
   };
@@ -173,14 +189,19 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
           <Button size="sm" variant="ghost" onClick={() => void ignoreUpdate()}>继续用旧版本</Button></div>
       </div>}
       {!draft.source.outdated && draft.source.unversioned_changes && <p className="ice-doc-muted">母稿还有未保存为版本的修改。
-        <button type="button" className="ice-link-btn" onClick={() => void startCompare()}>对照当前编辑</button></p>}
-      {compare && <CompareView compare={compare} previews={previews} onCancel={() => setCompare(null)} onAdopt={async fields => {
-        try {
+        <button type="button" className="ice-link-btn" disabled={busy === "compare"} onClick={() => void startCompare()}>对照当前编辑</button></p>}
+      {compare && <CompareView key={compare.comparison_id} compare={compare} previews={previews}
+        stale={dirty || draft.revision !== compare.revision} onRefresh={() => void startCompare()}
+        onCancel={() => setCompare(null)} onAdopt={async fields => {
           const current = await settled();
-          accept(await docRpc<PlatformDraft>("channels.source_adopt", { draft_id: draftId, revision: current.revision, version_id: compare.version_id, fields }));
-          setCompare(null); toast.success({ title: "已采纳母稿更新", detail: "未选的部分保持平台稿原样。" }); onChanged();
-        } catch (problem) { toast.error({ title: "没有采纳", detail: (problem as Error).message }); }
-      }} />}
+          if (current.revision !== compare.revision) throw new Error("平台稿已修改，请重新对照。");
+          const result = await docRpc<PlatformDraft>("channels.source_adopt", { draft_id: draftId, revision: compare.revision,
+            version_id: compare.version_id, comparison_id: compare.comparison_id, fields });
+          if (here()) {
+            accept(result); setCompare(null); onChanged();
+            toast.success({ title: "已采纳母稿更新", detail: "已更新选中的字段。" });
+          }
+        }} />}
 
       <h4 className="ice-platform-group">内容</h4>
       <label><span className="ice-platform-label-row">标题<Counter value={draft.counts.title} limit={rules.title_max.value} local={local.title.length} /></span>
@@ -189,11 +210,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
         <textarea ref={bodyRef} className="ice-platform-body" value={local.body} rows={draft.platform === "douyin" ? 5 : 10} maxLength={20000} aria-label={spec.body_label}
                   onChange={event => edit({ body: event.target.value })} /></label>
       <div className="ice-doc-row">
-        <button type="button" className="ice-link-btn" aria-expanded={showParagraphs} onClick={() => {
-          setShowParagraphs(value => !value);
-          if (!paragraphs) void docRpc<Array<{ block_id: string; kind: string; text: string }>>("channels.source_paragraphs", { draft_id: draftId })
-            .then(rows => { if (here()) setParagraphs(rows); }).catch(problem => toast.error({ title: "没有读取原文", detail: (problem as Error).message }));
-        }}>{showParagraphs ? "收起原文段落" : "插入原文段落"}</button>
+        <button type="button" className="ice-link-btn" aria-expanded={showParagraphs} onClick={() => setShowParagraphs(value => !value)}>{showParagraphs ? "收起原文段落" : "插入原文段落"}</button>
         <span className="ice-doc-muted">来自来源版本；先在{spec.body_label}里点一下光标位置，再选段落插入</span>
       </div>
       {showParagraphs && <ol className="ice-platform-paragraphs" aria-label="原文段落">
@@ -243,7 +260,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
             </motion.li>;
           })}
         </ol>
-        {picker && <ImagePicker draftId={draftId} previews={previews} ensure={ensurePreviews} onPick={addImage} />}
+        {picker && <ImagePicker key={draft.source_version_id} draftId={draftId} previews={previews} ensure={ensurePreviews} onPick={addImage} />}
         <p className="ice-doc-muted">裁切按居中输出副本，原图不变；导出时未裁切的图片保持原图字节。{spec.caption_hint ? spec.caption_hint + "。" : ""}</p>
       </section>
 

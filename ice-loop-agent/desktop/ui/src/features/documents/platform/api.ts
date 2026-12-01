@@ -54,7 +54,7 @@ export type DraftSummary = {
 };
 export type SaveResult = PlatformDraft | { conflict: true; message: string; server: PlatformDraft };
 export type SourceCompare = {
-  draft_id: string; revision: number; version_id: string; version_created_at: string; same_source: boolean;
+  comparison_id: string; draft_id: string; revision: number; version_id: string; version_created_at: string; same_source: boolean;
   candidate: { title: string; body: string; images: DraftImage[] }; current: { title: string; body: string; images: DraftImage[] };
   changed: Record<"title" | "body" | "images", boolean>; edited: PlatformDraft["edited"]; notices: DraftNotice[];
 };

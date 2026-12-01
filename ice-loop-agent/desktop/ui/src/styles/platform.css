@@ -148,3 +148,6 @@
 [data-reduce-motion="true"] .ice-platform-card, [data-reduce-motion="true"] .ice-platform-paragraphs,
 [data-reduce-motion="true"] .ice-platform-phone__img { animation: none; }
 .ice-platform-review-value { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font: inherit; }
+.ice-source-images { padding: 0; display: grid; gap: 4px; list-style: none; }
+.ice-source-images li { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.ice-source-images small { display: block; color: var(--ice-text-secondary); }
