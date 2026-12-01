@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 from .domain.types import new_id, now_iso, sha256_json
 from .paths import assert_within, ensure_dir, normalize
 from .providers.tapnow import validate_image_file
-from .image_memory import IMAGE_DECODE_GATE, serialized_image_decode, thumbnail_data_url
+from .image_memory import IMAGE_DECODE_GATE, display_geometry, exif_orientation, serialized_image_decode, thumbnail_data_url
 
 
 @serialized_image_decode
@@ -86,10 +86,11 @@ class WorkspaceAssets:
             with Image.open(io.BytesIO(content)) as image:
                 palette = extract_palette(image)
                 width, height = image.size
+                orientation = exif_orientation(image)
         target.write_bytes(content)
         resource = {"resource_id": new_id("resource"), "title": source.stem[:100], "file_path": str(target),
                     "sha256": digest, "mime": mime, "size": size, "width": width, "height": height,
-                    "palette": palette, "analysis": None, "created_at": now_iso()}
+                    "exif_orientation": orientation, "palette": palette, "analysis": None, "created_at": now_iso()}
         self.save_resource(resource)
         return self.resource(resource['resource_id'])
 
@@ -113,7 +114,8 @@ class WorkspaceAssets:
         if original:
             return {'data_url':'data:'+resource['mime']+';base64,'+base64.b64encode(path.read_bytes()).decode(),
                     'width':resource['width'],'height':resource['height']}
-        return {"data_url": thumbnail_data_url(path)}
+        width, height, _ = display_geometry(resource, path)
+        return {"data_url": thumbnail_data_url(path), "width": width, "height": height}
 
     def checked_path(self, resource):
         path = normalize(resource["file_path"])

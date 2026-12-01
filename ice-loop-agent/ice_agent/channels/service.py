@@ -16,6 +16,7 @@ from typing import Any
 
 from ..documents.schema import DocumentError
 from ..domain.types import new_id, now_iso
+from ..image_memory import display_geometry
 from . import common, platforms
 from .accounts import AccountsMixin
 from .common import IMAGE_SUFFIX
@@ -67,8 +68,9 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
                 path = self.assets.checked_path(resource)
                 if resource['mime'] not in IMAGE_SUFFIX:
                     raise ValueError('unsupported')
+                width, height, orientation = display_geometry(resource, path)
                 out.append({'ok': True, 'path': path, 'sha256': resource['sha256'], 'mime': resource['mime'],
-                            'width': resource['width'], 'height': resource['height'], 'size': resource['size']})
+                            'width': width, 'height': height, 'orientation': orientation, 'size': resource['size']})
             except (ValueError, OSError):
                 out.append({'ok': False})
         return out

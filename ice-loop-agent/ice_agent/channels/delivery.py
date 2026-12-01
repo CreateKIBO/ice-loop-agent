@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..documents.schema import DocumentError
 from ..domain.types import new_id, now_iso
+from ..image_memory import serialized_image_decode
 from . import common, platforms
 from .common import IMAGE_SUFFIX, safe_file_name
 
@@ -68,16 +69,15 @@ class DeliveryMixin:
                 label = '封面' if position == 1 else safe_file_name(image['caption'] or '图片')
                 record = {'position': position, 'resource_id': image['resource_id'], 'aspect': image['aspect'],
                           'source_sha256': item['sha256'], 'source_mime': item['mime'], 'cover': position == 1}
-                if _file_sha256(item['path']) != item['sha256']:
-                    raise DocumentError(f'第 {position} 张图片在导出期间发生变化，请重新导出')
                 box = common.crop_box(item['width'], item['height'], image['aspect'])
                 if box is None:
                     name = f'{position:02d}-{label}{IMAGE_SUFFIX[item["mime"]]}'
                     shutil.copyfile(item['path'], image_dir / name)  # 原图字节，不重压缩
                     record.update(derived=False)
                 else:
-                    name, size = self._crop(item, box, image_dir, f'{position:02d}-{label}')
-                    record.update(derived=True, crop_box=list(box), width=size[0], height=size[1])
+                    name, size = self._crop(item, box, image_dir, f'{position:02d}-{label}', position)
+                    record.update(derived=True, crop_box=list(box), width=size[0], height=size[1],
+                                  crop_space='display_pixels', source_orientation=item['orientation'])
                 record.update(file='图片/' + name, sha256=_file_sha256(image_dir / name))
                 if not record['derived'] and record['sha256'] != item['sha256']:
                     raise DocumentError(f'第 {position} 张图片复制后校验失败')
@@ -105,22 +105,26 @@ class DeliveryMixin:
                 'images': len(files), 'derived_images': sum(1 for f in files if f['derived'])}
 
     @staticmethod
-    def _crop(item: dict, box: tuple, folder: Path, stem: str) -> tuple[str, tuple[int, int]]:
+    @serialized_image_decode
+    def _crop(item: dict, box: tuple, folder: Path, stem: str, position: int) -> tuple[str, tuple[int, int]]:
         """裁切输出派生文件；原图保持不变。PNG 保持 PNG，其余输出高质量 JPEG。"""
-        from PIL import Image
-        with Image.open(item['path']) as source:
+        from PIL import Image, ImageOps
+        # Verify the exact bytes the decoder will consume, even if the asset changes mid-export.
+        with item['path'].open('rb') as stream:
+            data = stream.read(item['size'] + 1)
+        if hashlib.sha256(data).hexdigest() != item['sha256']:
+            raise DocumentError(f'第 {position} 张图片在导出期间发生变化，请重新导出')
+        with Image.open(io.BytesIO(data)) as source:
+            if item['orientation'] != 1:
+                ImageOps.exif_transpose(source, in_place=True)
             cropped = source.crop(box)
-            buffer = io.BytesIO()
             if item['mime'] == 'image/png':
-                cropped.save(buffer, 'PNG', optimize=True)
-                suffix = '.png'
+                name = stem + '.png'
+                cropped.save(folder / name, 'PNG', optimize=True)
             else:
-                cropped.convert('RGB').save(buffer, 'JPEG', quality=92)
-                suffix = '.jpg'
-            size = cropped.size
-        name = stem + suffix
-        (folder / name).write_bytes(buffer.getvalue())
-        return name, size
+                name = stem + '.jpg'
+                cropped.convert('RGB').save(folder / name, 'JPEG', quality=92)
+            return name, cropped.size
 
     def verify_package(self, params: dict) -> dict:
         from .package_verification import verify

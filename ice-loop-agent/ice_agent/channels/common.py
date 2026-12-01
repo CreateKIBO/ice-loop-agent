@@ -305,15 +305,21 @@ def rules_version(spec: Spec, rules: dict | None) -> str:
 
 def snapshot(draft: dict, channel: dict, resolved: list[dict], spec: Spec, rules: dict | None = None) -> dict:
     """交付快照：预览与导出读取同一份；更换任何字段、顺序、说明、裁切或实测规则都会得到不同指纹。"""
+    images = []
+    for position, (image, item) in enumerate(zip(draft['images'], resolved), start=1):
+        entry = {'position': position, 'resource_id': image['resource_id'], 'aspect': image['aspect'],
+                 'caption': image['caption'], 'sha256': item.get('sha256', ''), 'mime': item.get('mime', '')}
+        # Only an oriented crop produces different bytes than the legacy export.
+        if image['aspect'] != 'original' and item.get('orientation', 1) != 1:
+            entry['crop_orientation'] = item['orientation']
+        images.append(entry)
     return {'format': spec.package_version, 'rules_version': rules_version(spec, rules), 'platform': spec.key,
             'draft_id': draft['draft_id'], 'draft_revision': draft['revision'],
             'channel_id': channel['channel_id'], 'channel_name': channel['display_name'],
             'document_id': draft['document_id'], 'source_version_id': draft['source_version_id'],
             'source_content_hash': draft['source_content_hash'],
             'title': draft['title'], 'body': draft['body'], 'topics': list(draft['topics']),
-            'images': [{'position': position, 'resource_id': image['resource_id'], 'aspect': image['aspect'],
-                        'caption': image['caption'], 'sha256': item.get('sha256', ''), 'mime': item.get('mime', '')}
-                       for position, (image, item) in enumerate(zip(draft['images'], resolved), start=1)]}
+            'images': images}
 
 
 def fingerprint(value: dict) -> str:

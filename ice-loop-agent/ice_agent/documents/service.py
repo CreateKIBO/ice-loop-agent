@@ -473,13 +473,13 @@ class DocumentService:
 
     def _image_view(self, resource: dict) -> dict:
         try:
-            preview = self.assets.preview(resource['resource_id'])['data_url']
-            ok = True
+            preview = self.assets.preview(resource['resource_id'])
         except (ValueError, OSError):
-            preview, ok = '', False
-        return {'resource_id': resource['resource_id'], 'title': resource.get('title', ''), 'width': resource.get('width'),
-                'height': resource.get('height'), 'mime': resource.get('mime'), 'size': resource.get('size'),
-                'preview': preview, 'ok': ok, 'source': self._source_view(resource)}
+            preview = {}
+        return {'resource_id': resource['resource_id'], 'title': resource.get('title', ''),
+                'width': preview.get('width', resource.get('width')), 'height': preview.get('height', resource.get('height')),
+                'mime': resource.get('mime'), 'size': resource.get('size'),
+                'preview': preview.get('data_url', ''), 'ok': bool(preview), 'source': self._source_view(resource)}
 
     # ------------------------------------------- P1 图片来源、裁切与压缩
     _SOURCE_LABEL = {'paste': '粘贴', 'paste_html': '从网页/文档粘贴', 'docx': 'Word 文件', 'svg': 'SVG 转图', 'clipboard': '剪贴板截图', 'file': '本地文件',
