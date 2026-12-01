@@ -256,35 +256,15 @@ class DocumentService:
     def restore_trashed(self, params: dict) -> dict:
         return self.docs.set_lifecycle(self._id(params), 'active')
 
-    def delete_forever(self, params: dict) -> dict:
-        """v3.14 永久删除回收站里的文章（不可恢复）。
+    def delete_preview(self, params: dict) -> dict:
+        return self.docs.deletion_plan(params)
 
-        参数二选一：document_ids（≤200）或 all_trashed=true（清空回收站）。
-        能删的一个事务内删除；已登记发布、仍在生成的文章保留在回收站并说明原因。
-        """
-        if params.get('all_trashed') is True:
-            ids = [row['document_id'] for row in self.store.conn.execute(
-                "SELECT document_id FROM documents WHERE account_id=? AND lifecycle='trashed' ORDER BY trashed_at",
-                (self.account['id'],))]
-        else:
-            ids = params.get('document_ids')
-            if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
-                raise DocumentError('请先选择要永久删除的文章')
-            ids = list(dict.fromkeys(ids))
-            if len(ids) > 200:
-                raise DocumentError('一次最多永久删除 200 篇')
-        deleted: list[str] = []
-        kept: list[dict] = []
-        with self.store.transaction():
-            for document_id in ids:
-                document = self.docs._row(document_id)  # 不属于当前公众号：整批拒绝
-                reason = self.docs.delete_blocker(document)
-                if reason:
-                    kept.append({'document_id': document_id, 'title': document['title'], 'reason': reason})
-                    continue
-                self.docs.delete_forever(document_id)
-                deleted.append(document_id)
-        return {'deleted': deleted, 'kept': kept}
+    def delete_reviewed(self, params: dict) -> dict:
+        return self.docs.delete_documents(params, reviewed=True)
+
+    def delete_forever(self, params: dict) -> dict:
+        # Legacy callers request an immediate deletion of their scope.
+        return self.docs.delete_documents(params, reviewed=False)
 
     def duplicate(self, params: dict) -> dict:
         """复制为新文章：旧代码任务等不可继续执行的来源，以独立新稿继续写。"""

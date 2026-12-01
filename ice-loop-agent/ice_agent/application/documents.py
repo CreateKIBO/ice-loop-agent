@@ -14,7 +14,7 @@ from . import Handler, register
 PUBLIC = frozenset({
     'documents.list', 'documents.create', 'documents.get', 'documents.save_working', 'documents.commit_version',
     'documents.versions', 'documents.version_deliveries', 'documents.version', 'documents.restore', 'documents.update_meta', 'documents.trash',
-    'documents.untrash', 'documents.delete_forever', 'documents.skill_binding', 'documents.duplicate', 'documents.markdown', 'documents.open_legacy',
+    'documents.untrash', 'documents.delete_forever', 'documents.delete_preview', 'documents.delete_reviewed', 'documents.skill_binding', 'documents.duplicate', 'documents.markdown', 'documents.open_legacy',
     'documents.convert_paste', 'documents.import_paste', 'documents.import_original', 'documents.reconvert',
     'documents.image_import_data', 'documents.image_view', 'documents.images_library',
     'documents.image_edit', 'documents.image_source_update', 'documents.import_docx',
@@ -43,6 +43,7 @@ _ROUTES = {
     'documents.save_working': 'save_working', 'documents.commit_version': 'commit_version',
     'documents.versions': 'versions', 'documents.version_deliveries': 'version_deliveries', 'documents.version': 'version', 'documents.restore': 'restore',
     'documents.update_meta': 'update_meta', 'documents.trash': 'trash', 'documents.untrash': 'restore_trashed',
+    'documents.delete_preview': 'delete_preview', 'documents.delete_reviewed': 'delete_reviewed',
     'documents.delete_forever': 'delete_forever', 'documents.skill_binding': 'skill_binding',
     'documents.duplicate': 'duplicate', 'documents.markdown': 'markdown', 'documents.open_legacy': 'open_legacy',
     'documents.convert_paste': 'convert_paste', 'documents.import_paste': 'import_paste', 'documents.import_original': 'import_original',

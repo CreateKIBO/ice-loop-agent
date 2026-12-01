@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..domain.types import new_id, now_iso, sha256_json, sha256_text
+from .trash import REASON_SQL, deletion_plan
 from .platform_history import uses_by_version
 from .schema import (DocumentError, content_hash, derive_title, empty_content, normalize, summary,
                      word_count, image_refs)
@@ -137,17 +138,19 @@ class DocumentStore:
                 'published': bool(row.get('published')), 'drafted': bool(row.get('drafted')), 'readonly': False,
                 'source_label': meta.get('source_label', ''), 'variant': meta.get('variant'),
                 'cover_resource_id': cover,
+                **({'delete_reason': row['delete_reason']} if 'delete_reason' in row else {}),
                 'planned_date': meta.get('planned_date'),
                 'variant_group': meta.get('variant_group')}
 
     def list(self, *, lifecycle: str = 'active', query: str = '') -> list[dict]:
+        protection = f', {REASON_SQL} AS delete_reason' if lifecycle == 'trashed' else ''
         rows = self.conn.execute(
             'SELECT d.*, w.content_hash,'
             ' EXISTS(SELECT 1 FROM publication_records p WHERE p.document_id=d.document_id AND p.state=\'active\') AS published,'
-            ' EXISTS(SELECT 1 FROM document_deliveries x WHERE x.document_id=d.document_id AND x.kind=\'wechat_draft\') AS drafted'
+            ' EXISTS(SELECT 1 FROM document_deliveries x WHERE x.document_id=d.document_id AND x.kind=\'wechat_draft\') AS drafted' + protection +
             ' FROM documents d JOIN document_working w ON w.document_id=d.document_id'
-            ' WHERE d.account_id=? AND d.lifecycle=? ORDER BY d.updated_at DESC',
-            (self.account_id, lifecycle)).fetchall()
+            ' WHERE d.account_id=:account AND d.lifecycle=:lifecycle ORDER BY d.updated_at DESC',
+            {'account': self.account_id, 'lifecycle': lifecycle}).fetchall()
         query = query.casefold()
         items = [self.summary_row(dict(r)) for r in rows]
         return [i for i in items if not query or query in (i['title'] + i['summary']).casefold()]
@@ -324,38 +327,31 @@ class DocumentStore:
             raise DocumentError('文章状态无效')
         with self.store.transaction():
             self._row(document_id)
-            now = now_iso()
+            # A restore and a second move to trash can happen in the same second.
+            now = datetime.now().astimezone().isoformat(timespec='microseconds')
             self.conn.execute('UPDATE documents SET lifecycle=?, trashed_at=?, updated_at=? WHERE document_id=?',
                               (lifecycle, now if lifecycle == 'trashed' else None, now, document_id))
         return self._row(document_id)
 
-    def delete_blocker(self, document: dict) -> str:
-        """v3.14 永久删除前的检查；返回不能删除的原因，空串表示可以删除。"""
-        if document['lifecycle'] != 'trashed':
-            return '只能永久删除回收站里的文章'
-        if document['generation_state'] == 'running':
-            return 'AI 初稿还在生成'
-        if self.conn.execute("SELECT 1 FROM publication_records WHERE document_id=? AND account_id=? AND state='active' LIMIT 1",
-                             (document['document_id'], self.account_id)).fetchone():
-            return '已登记发布，保留发布记录；如确需删除，请先在发布记录里撤回登记'
-        if self.conn.execute("SELECT 1 FROM platform_publications WHERE document_id=? AND account_id=? AND state='active' LIMIT 1",
-                             (document['document_id'], self.account_id)).fetchone():
-            return '已登记平台作品（如小红书），保留作品记录；如确需删除，请先在平台稿里撤回登记'
-        if self.conn.execute("SELECT 1 FROM document_proposals WHERE document_id=? AND account_id=? AND status='generating' LIMIT 1",
-                             (document['document_id'], self.account_id)).fetchone():
-            return 'AI 助手还在生成修改建议'
-        return ''
+    def deletion_plan(self, params: dict) -> dict:
+        return deletion_plan(self.conn, self.account_id, params)
 
-    def delete_forever(self, document_id: str) -> None:
-        """v3.14 永久删除回收站里的一篇文章：正文、工作副本、版本、导入原件、交付与提案记录一起删除。
+    def delete_documents(self, params: dict, *, reviewed: bool) -> dict:
+        with self.store.transaction():
+            plan = self.deletion_plan(params)
+            if reviewed and params.get('plan_id') != plan['plan_id']:
+                raise DocumentError('回收站清单已变化，请重新核对后再删除')
+            deleted, kept = [], []
+            for item in plan['items']:
+                if item['reason']:
+                    kept.append(item)
+                else:
+                    self._delete_rows(item['document_id'])
+                    deleted.append(item['document_id'])
+        return {'deleted': deleted, 'kept': kept}
 
-        图片资源属于公众号素材库（可能被其他文章引用），不随文章删除；已撤回的发布登记一并删除。
-        调用方负责事务。
-        """
-        document = self._row(document_id)
-        reason = self.delete_blocker(document)
-        if reason:
-            raise DocumentError(f'「{document["title"] or "未命名文章"}」{reason}')
+    def _delete_rows(self, document_id: str) -> None:
+        """Called only after checking preservation conditions in the same write transaction."""
         key = (document_id, self.account_id)
         for table in ('douyin_handoffs', 'platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries', 'platform_drafts',
                       'document_proposals', 'publication_records', 'document_deliveries', 'document_import_originals',
