@@ -65,6 +65,7 @@
 .ice-platform-mini { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .ice-platform-mini .ice-platform-thumb { width: 40px; }
 .ice-doc-chip.is-platform { background: #fdecee; color: #c2183a; }
+.ice-version-usage .ice-doc-chip { display: inline-block; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
 .ice-delivery-targets button { transition: color var(--ice-motion-fast) var(--ice-motion-ease); }
 /* v3.30 抖音图集：逐图说明 */
 .ice-platform-image-meta > .ice-input, .ice-platform-image-meta > input { width: 100%; }

@@ -1,14 +1,10 @@
 import * as React from "react";
 import { Button } from "../../../components/ui";
 import { docRpc, formatTime } from "../documentsApi";
-import type { PlatformDraft } from "./api";
+import { HANDOFF_LABELS, type PlatformDraft } from "./api";
 
-const labels = {
-  starting: "交接中", waiting: "等待交接", handed_off: "已交给平台（H5 交接）", cancelling: "取消确认中",
-  needs_check: "结果待核对", cancelled: "已取消", expired: "已过期", published: "平台已确认发布",
-};
 type Operation = {
-  op_id: string; status: keyof typeof labels; delivery_id: string; channel_id: string;
+  op_id: string; status: keyof typeof HANDOFF_LABELS; delivery_id: string; channel_id: string;
   channel_name: string; fingerprint: string; work_id: string; reason: string;
 };
 type History = { available: boolean; operations: Operation[] };
@@ -48,7 +44,7 @@ export function HandoffPanel({ draft, register }: { draft: PlatformDraft; regist
     })}>交接此快照</Button>}
     {!item && <p>导出抖音图文包后可选择交付快照。</p>}
     {history?.operations.map(op => <div key={op.op_id} className="ice-doc-record">
-      <strong>{labels[op.status]}</strong> · {op.channel_name} · {op.op_id}
+      <strong>{HANDOFF_LABELS[op.status]}</strong> · {op.channel_name} · {op.op_id}
       <p title={op.fingerprint}>交付指纹 {op.fingerprint.slice(0, 12)}{op.work_id && ' · 作品 ' + op.work_id}</p>
       {op.status === "needs_check" && <p>{op.reason === "timeout" ? "请求超时。" : op.reason === "interrupted" ? "上次操作被程序退出中断。" : "交接回执尚未核实。"}核对时只查询这次操作。</p>}
       {history.available && op.status === "waiting" && <Button size="sm" disabled={busy} onClick={() => void run("channels.h5_cancel", { op_id: op.op_id })}>取消交接</Button>}

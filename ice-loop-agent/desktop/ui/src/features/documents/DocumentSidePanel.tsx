@@ -16,6 +16,7 @@ import { DocumentVariants } from "./DocumentVariants";
 import { CompatRecordPanel } from "./CompatRecordPanel";
 import { PerfReadout } from "./PerfReadout";
 import { WeChatDraftPanel } from "./WeChatDraftPanel";
+import { VersionPlatformHistory } from "./platform/VersionPlatformHistory";
 import { PlatformDeliveryPanel } from "./platform/PlatformDeliveryPanel";
 
 type Panel = "assist" | "compare" | "compat" | "perf" | "style" | "versions" | "delivery";
@@ -148,9 +149,6 @@ function VersionsPanel({ documentId, commitVersion, unversioned, revision, flush
               <strong>{PRODUCER_LABEL[version.producer] ?? version.producer}</strong>
               {index === 0 && <span className="ice-doc-chip">最新</span>}
               {version.published && <span className="ice-doc-chip is-ok">已登记发布</span>}
-              {(version.platform_uses ?? []).map((use, n) => <span key={n} className="ice-doc-chip is-platform"
-                title={use.published ? "这个版本派生的平台稿已登记作品" : "这个版本派生的平台稿已复制或导出"}>
-                {use.platform === "xiaohongshu" ? "小红书" : use.platform === "douyin" ? "抖音" : use.platform}·{use.channel_name}{use.published ? " 已登记" : ""}</span>)}
               <span style={{ flex: 1 }} />
               <span className="ice-doc-muted">{formatTime(version.created_at)}</span>
             </div>
@@ -160,6 +158,7 @@ function VersionsPanel({ documentId, commitVersion, unversioned, revision, flush
               {(index > 0 || unversioned) && <button type="button" className="ice-link-btn" disabled={busy !== null} onClick={() => void restore(version)}>
                 {busy === version.version_id ? "恢复中…" : "恢复到此版本"}</button>}
             </div>
+            {Boolean(version.platform_uses?.length) && <VersionPlatformHistory documentId={documentId} version={version} />}
             {preview?.version_id === version.version_id && <pre className="ice-doc-version-preview">{preview.markdown}</pre>}
           </li>
         ))}

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..domain.types import new_id, now_iso, sha256_json, sha256_text
+from .platform_history import uses_by_version
 from .schema import (DocumentError, content_hash, derive_title, empty_content, normalize, summary,
                      word_count, image_refs)
 
@@ -261,19 +262,7 @@ class DocumentStore:
                                  ' ORDER BY created_at DESC, rowid DESC', (document_id, self.account_id)).fetchall()
         published = {r['version_id'] for r in self.conn.execute(
             "SELECT version_id FROM publication_records WHERE document_id=? AND state='active'", (document_id,))}
-        uses: dict[str, list[dict]] = {}
-        for use in self.conn.execute(
-                "SELECT x.source_version_id, x.platform, x.kind, c.display_name,"
-                " EXISTS(SELECT 1 FROM platform_publications p WHERE p.delivery_id=x.delivery_id AND p.state='active') AS published"
-                " FROM platform_deliveries x JOIN channel_accounts c ON c.channel_id=x.channel_id AND c.account_id=x.account_id"
-                " WHERE x.document_id=? AND x.account_id=? ORDER BY x.created_at", (document_id, self.account_id)):
-            items = uses.setdefault(use['source_version_id'], [])
-            entry = {'platform': use['platform'], 'channel_name': use['display_name']}
-            found = next((i for i in items if i['platform'] == entry['platform'] and i['channel_name'] == entry['channel_name']), None)
-            if found is None:
-                items.append({**entry, 'published': bool(use['published'])})
-            elif use['published']:
-                found['published'] = True
+        uses = uses_by_version(self.conn, self.account_id, document_id)
         out = []
         for row in rows:
             content = json.loads(row['content_json'])

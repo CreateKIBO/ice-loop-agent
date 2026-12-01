@@ -234,6 +234,11 @@ class DocumentService:
     def versions(self, params: dict) -> list[dict]:
         return self.docs.versions(self._id(params))
 
+    def version_deliveries(self, params: dict) -> dict:
+        from .platform_history import version_deliveries
+        return version_deliveries(self.store.conn, self.account['id'], self._id(params),
+                                  params.get('version_id'), params.get('before'))
+
     def version(self, params: dict) -> dict:
         value = self.docs.version(self._id(params), params.get('version_id', ''))
         value['markdown'] = content_to_md(value['content'])

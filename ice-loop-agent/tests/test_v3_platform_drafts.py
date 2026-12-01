@@ -189,7 +189,8 @@ class TestXiaohongshuNote(Fixture):
         self.assertEqual(record['delivery_id'], exported['delivery_id'])
         versions = self.docs.versions({'document_id': document_id})
         used = next(v for v in versions if v['version_id'] == draft['source_version_id'])
-        self.assertEqual(used['platform_uses'], [{'platform': 'xiaohongshu', 'channel_name': '香草日记', 'published': True}])
+        self.assertEqual(used['platform_uses'], [{'platform': 'xiaohongshu', 'channel_name': '香草日记', 'channel_id': main['channel_id'],
+                                                 'published': True, 'deliveries': 1, 'platform_confirmed': False}])
         self.assertFalse(used['published'])  # 公众号发布登记不受影响
         # 已登记作品的文章不能被永久删除
         self.docs.trash({'document_id': document_id})

@@ -1,0 +1,69 @@
+// Drive the real version-history controls with a strictly local RPC fixture.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {buildSync} = require('esbuild');
+const {chromium} = require('playwright');
+
+async function main() {
+  const {outputFiles} = buildSync({bundle:true, write:false, outfile:'history.js', jsx:'automatic', stdin:{
+    resolveDir:path.resolve(__dirname, '../ui/src'), loader:'tsx', contents:`
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+      import {VersionPlatformHistory} from './features/documents/platform/VersionPlatformHistory';
+      import {accountStore} from './data/client';
+      accountStore.set('workspace');
+      const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+      const root = createRoot(document.getElementById('root'));
+      const uses = ['chan-one', 'chan-two'].map((channel_id, n) => ({platform:'douyin', channel_id,
+        channel_name:'同名', published:n===0, platform_confirmed:false, deliveries:n===0?2:1}));
+      window.calls = [];
+      let fail = true;
+      window.ice = {request:async(method, params)=>{
+        if (method !== 'documents.version_deliveries') throw Error('unexpected method');
+        window.calls.push(params);
+        const base = {platform:'douyin', draft_id:'draft-a', channel_id:'chan-one', channel_name:'同名', created_at:'2026-12-02T01:00Z',
+          kind:'export', draft_revision:3, title:'原稿', fingerprint:'同一指纹', withdrawn:0, registered:0};
+        if (!params.before) return {items:[
+          {...base,delivery_id:'d3',registered:1}, {...base,delivery_id:'d2',channel_id:'chan-two',handoff_status:'handed_off'}],
+          next_cursor:'d2'};
+        if (fail) {fail=false; throw Error('临时读取失败');}
+        return {items:[{...base,delivery_id:'d1',channel_name:'交付时旧名',withdrawn:1,kind:'copy_text'}],next_cursor:null};
+      }};
+      root.render(<QueryClientProvider client={client}><VersionPlatformHistory documentId="doc-a"
+        version={{version_id:'ver-a',platform_uses:uses}}/></QueryClientProvider>);
+    `}});
+  const browser = await chromium.launch({executablePath:process.env.ICE_TEST_CHROME || '/opt/google/chrome/chrome',
+    args:['--no-sandbox','--disable-background-networking']});
+  try {
+    const page = await browser.newPage();
+    await page.route('**/*', route=>route.abort());
+    await page.setContent('<div id="root"></div>');
+    await page.addStyleTag({content: outputFiles.find(f=>f.path.endsWith('.css')).text});
+    await page.addScriptTag({content: outputFiles.find(f=>f.path.endsWith('.js')).text});
+    const button = name => page.getByRole('button',{name,exact:true});
+    await button('查看平台交付（3）').waitFor();
+    assert.equal(await page.evaluate(()=>window.calls.length),0);
+    await page.getByText('抖音 · 同名（chan-one） · 作者已登记',{exact:true}).waitFor();
+    await page.getByText('抖音 · 同名（chan-two）',{exact:true}).waitFor();
+    await button('查看平台交付（3）').click();
+    const region = page.getByRole('region',{name:'本版本的平台交付'});
+    await region.getByText('作者已登记 1 条').waitFor();
+    await region.getByText('已交给平台（H5 交接）').waitFor();
+    assert.equal(await region.getByText('平台已确认发布').count(),0);
+    await button('查看更早交付').click();
+    await button('重试读取交付记录').waitFor();
+    assert.equal(await region.getByRole('listitem').count(),2);
+    await button('重试读取交付记录').click();
+    await region.getByText('已撤销登记 1 条').waitFor();
+    await region.getByText('交付时旧名',{exact:false}).waitFor();
+    assert.equal(await region.getByRole('listitem').count(),3);
+    assert.equal(await button('查看更早交付').count(),0);
+    const calls = await page.evaluate(()=>window.calls);
+    assert.deepEqual(calls.map(p=>p.before),[null,'d2','d2']);
+    assert.ok(calls.every(p=>p.document_id==='doc-a' && p.version_id==='ver-a' && p.account_id==='workspace'));
+    await button('收起平台交付').click();
+    await region.waitFor({state:'detached'});
+  } finally { await browser.close(); }
+}
+main().catch(error=>{ console.error(error); process.exitCode=1; });

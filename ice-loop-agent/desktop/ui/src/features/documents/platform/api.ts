@@ -1,5 +1,9 @@
 // v3.29/v3.30 多平台图文（小红书图文笔记、抖音图集）：channels.* 的类型。后端负责账号归属、修订号与快照指纹校验。
 export type Platform = "xiaohongshu" | "douyin";
+export const HANDOFF_LABELS = {
+  starting: "交接中", waiting: "等待交接", handed_off: "已交给平台（H5 交接）", cancelling: "取消确认中",
+  needs_check: "结果待核对", cancelled: "已取消", expired: "已过期", published: "平台已确认发布",
+};
 export type Aspect = "original" | "9:16" | "3:4" | "1:1" | "4:3";
 export const ASPECTS: Array<{ value: Aspect; label: string; ratio?: string }> = [
   { value: "original", label: "原图" }, { value: "9:16", label: "9:16 全屏", ratio: "9 / 16" }, { value: "3:4", label: "3:4 竖图", ratio: "3 / 4" },
