@@ -147,3 +147,4 @@
 [data-reduce-motion="true"] .ice-platform-save.is-saving > span, [data-reduce-motion="true"] .ice-platform-compare,
 [data-reduce-motion="true"] .ice-platform-card, [data-reduce-motion="true"] .ice-platform-paragraphs,
 [data-reduce-motion="true"] .ice-platform-phone__img { animation: none; }
+.ice-platform-review-value { display: block; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow: auto; font: inherit; }

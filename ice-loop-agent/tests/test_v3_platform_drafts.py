@@ -10,6 +10,8 @@ import base64
 import io
 import json
 import unittest
+from contextlib import closing, contextmanager
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from PIL import Image
@@ -99,6 +101,30 @@ class TestDerive(unittest.TestCase):
         self.assertEqual(common.crop_box(600, 1200, '1:1'), (0, 300, 600, 900))
         self.assertEqual(common.crop_box(900, 1200, '9:16'), (112, 0, 787, 1200))
         self.assertIsNone(common.crop_box(10, 10, 'original'))
+
+
+class TestSaveReceipt(Fixture):
+    def test_acknowledges_own_revision_after_competing_commit(self):
+        doc, revision = self.tutorial()
+        draft = self.channels.draft_create({'document_id': doc, 'base_revision': revision,
+                                           'channel_id': self.alias()['channel_id']})
+        ref = {'draft_id': draft['draft_id']}
+        transaction = self.store.transaction
+        with closing(Store(self.runtime / 'app.db')) as second:
+            peer = ChannelService(self.service, second, self.account)
+
+            @contextmanager
+            def commit_then_peer_writes():
+                with transaction():
+                    yield
+                peer.draft_save({**ref, 'revision': 2, 'fields': {'title': '另一窗口的标题'}})
+
+            with patch.object(self.store, 'transaction', commit_then_peer_writes):
+                ack = self.channels.draft_save({**ref, 'revision': 1, 'fields': {'title': '本次写入'}})
+        self.assertEqual((ack['revision'], ack['title']), (2, '本次写入'))
+        conflict = self.channels.draft_save({**ref, 'revision': ack['revision'], 'fields': {'title': '回执期间继续输入'}})
+        self.assertTrue(conflict['conflict'])
+        self.assertEqual((conflict['server']['revision'], conflict['server']['title']), (3, '另一窗口的标题'))
 
 
 class TestXiaohongshuNote(Fixture):

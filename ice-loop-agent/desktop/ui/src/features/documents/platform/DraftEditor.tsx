@@ -8,8 +8,10 @@ import { toast } from "../../../components/toast";
 import { copyPlainText } from "../../../data/clipboard";
 import { openWebsite } from "../../../data/websites";
 import { docRpc, formatTime } from "../documentsApi";
-import { ASPECTS, type Aspect, type ImagePreview, type PlatformDraft, type SaveResult, type SourceCompare } from "./api";
-import { fieldsOf, sameFields, type Fields } from "./shared";
+import { ASPECTS, type Aspect, type ImagePreview, type PlatformDraft, type SourceCompare } from "./api";
+import { fieldsOf, sameFields } from "./shared";
+import { ConflictReview } from "./ConflictReview";
+import { usePlatformDraft } from "./usePlatformDraft";
 import { Thumb, ImagePicker } from "./images";
 import { NotePreview } from "./NotePreview";
 import { CompareView } from "./CompareView";
@@ -31,10 +33,7 @@ function SaveState({ state }: { state: "saving" | "dirty" | "saved" }) {
 export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
   draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
 }) {
-  const [draft, setDraft] = React.useState<PlatformDraft | null>(null);
-  const [local, setLocal] = React.useState<Fields | null>(null);
-  const [error, setError] = React.useState<unknown>(null);
-  const [saving, setSaving] = React.useState(false);
+  const {draft, local, review, resolve, saving, error, edit, settled, reload, accept} = usePlatformDraft(draftId, here);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [previews, setPreviews] = React.useState<Record<string, ImagePreview>>({});
   const [picker, setPicker] = React.useState(false);
@@ -43,63 +42,6 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
   const [paragraphs, setParagraphs] = React.useState<Array<{ block_id: string; kind: string; text: string }> | null>(null);
   const [showParagraphs, setShowParagraphs] = React.useState(false);
   const bodyRef = React.useRef<HTMLTextAreaElement>(null);
-  const draftRef = React.useRef<PlatformDraft | null>(null);
-  const localRef = React.useRef<Fields | null>(null);
-  const timer = React.useRef<number | null>(null);
-  const inflight = React.useRef<Promise<void> | null>(null);
-  draftRef.current = draft; localRef.current = local;
-
-  // 引用立即更新：紧接着的下一轮保存不能等重新渲染，否则会带着旧修订号误报冲突。
-  const accept = React.useCallback((value: PlatformDraft, keepLocal = false) => {
-    draftRef.current = value; setDraft(value);
-    if (!keepLocal) { localRef.current = fieldsOf(value); setLocal(fieldsOf(value)); }
-  }, []);
-  const reload = React.useCallback(async () => {
-    setError(null);
-    try { const value = await docRpc<PlatformDraft>("channels.draft_get", { draft_id: draftId }); if (here()) accept(value); }
-    catch (problem) { if (here()) setError(problem); }
-  }, [accept, draftId, here]);
-  React.useEffect(() => { void reload(); }, [reload]);
-  React.useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
-
-  // 自动保存：发送当时的全部字段；保存期间继续输入的内容在下一轮保存。
-  const save = React.useCallback(async (): Promise<void> => {
-    if (inflight.current) { await inflight.current; }
-    const base = draftRef.current, fields = localRef.current;
-    if (!base || !fields || sameFields(fields, fieldsOf(base))) return;
-    const run = (async () => {
-      setSaving(true);
-      try {
-        const result = await docRpc<SaveResult>("channels.draft_save", { draft_id: base.draft_id, revision: base.revision, fields });
-        if (!here()) return;
-        if ("conflict" in result) {
-          accept(result.server);
-          toast.warning({ title: "平台稿已在别处更新", detail: "已载入最新内容；刚才这次修改没有保存，请核对后重新修改。" });
-          return;
-        }
-        accept(result, !sameFields(localRef.current ?? fields, fields));
-      } catch (problem) { if (here()) toast.error({ title: "平台稿没有保存", detail: (problem as Error).message }); throw problem; }
-      finally { if (here()) setSaving(false); }
-    })();
-    inflight.current = run.finally(() => { inflight.current = null; });
-    await inflight.current;
-    if (localRef.current && draftRef.current && !sameFields(localRef.current, fieldsOf(draftRef.current))) await save();
-  }, [accept, here]);
-  const edit = (patch: Partial<Fields>) => {
-    if (localRef.current) localRef.current = { ...localRef.current, ...patch };
-    setLocal(current => current ? { ...current, ...patch } : current);
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => { timer.current = null; void save().catch(() => undefined); }, 700);
-  };
-  /** 交付前：先落盘待保存的修改，再以服务端修订号与指纹交付（导出 = 所见）。 */
-  const settled = async (): Promise<PlatformDraft> => {
-    if (timer.current) { window.clearTimeout(timer.current); timer.current = null; }
-    await save();
-    const current = draftRef.current;
-    if (!current) throw new Error("平台稿还没有载入");
-    return current;
-  };
-
   // 图片缩略图：按资源缓存，一次最多 60 张。
   const ensurePreviews = React.useCallback(async (ids: string[]) => {
     const missing = [...new Set(ids)].filter(id => !previews[id]).slice(0, 60);
@@ -113,6 +55,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
 
   if (error != null) return <ErrorNote error={error} onRetry={() => void reload()} retryLabel="重新载入平台稿" />;
   if (!draft || !local) return <div className="ice-doc-center"><Spinner /></div>;
+  if (review) return <ConflictReview key={draft.revision} draft={draft} copy={review} onConfirm={resolve} busy={saving} />;
   const dirty = !sameFields(local, fieldsOf(draft));
   const rules = draft.rules;
   const spec = draft.spec;

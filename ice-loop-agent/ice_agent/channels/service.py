@@ -230,11 +230,12 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin):
                 raise DocumentError('平台稿已归档，请先恢复')
             self._check_revision(draft, params.get('revision'))
             changed = {k: v for k, v in fields.items() if draft[k] != v}
-            if not changed:
-                return {**self._view(draft), 'changed': []}
-            edited = {**draft['edited'], **{k: True for k in changed}}
-            self._write(draft['draft_id'], {**changed, 'edited': edited})
-        return {**self._view(self._row(draft['draft_id'])), 'changed': sorted(changed)}
+            if changed:
+                edited = {**draft['edited'], **{k: True for k in changed}}
+                self._write(draft['draft_id'], {**changed, 'edited': edited})
+                # Capture our own revision before unlocking. A later writer must get a separate receipt.
+                draft = self._row(draft['draft_id'])
+        return {**self._view(draft), 'changed': sorted(changed)}
 
     def _write(self, draft_id: str, values: dict) -> None:
         columns, args = [], []
