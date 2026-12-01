@@ -4,6 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCurrentAccount } from "../../../data/client";
 import { ErrorNote } from "../../../components/ErrorNote";
 import { docRpc, formatTime, type VersionSummary } from "../documentsApi";
+import { PublicationForm } from "./PublicationForm";
 import { HANDOFF_LABELS, PLATFORM_INFO, type Platform } from "./api";
 
 type Item = {
@@ -16,6 +17,7 @@ type Page = { items: Item[]; next_cursor: string | null };
 
 export function VersionPlatformHistory({ documentId, version }: { documentId: string; version: VersionSummary }) {
   const [open, setOpen] = React.useState(false);
+  const account = useCurrentAccount();
   const uses = version.platform_uses ?? [];
   return <div>
     <div className="ice-doc-row ice-version-usage">
@@ -30,12 +32,12 @@ export function VersionPlatformHistory({ documentId, version }: { documentId: st
       <button type="button" className="ice-link-btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>
         {open ? "收起平台交付" : `查看平台交付（${uses.reduce((sum, u) => sum + u.deliveries, 0)}）`}</button>
     </div>
-    {open && <DeliveryList documentId={documentId} versionId={version.version_id} />}
+    {open && <DeliveryList key={JSON.stringify([account, documentId, version.version_id])} account={account} documentId={documentId} versionId={version.version_id} />}
   </div>;
 }
 
-function DeliveryList({ documentId, versionId }: { documentId: string; versionId: string }) {
-  const account = useCurrentAccount();
+function DeliveryList({ account, documentId, versionId }: { account: string; documentId: string; versionId: string }) {
+  const [target, setTarget] = React.useState<Item | null>(null);
   const result = useInfiniteQuery({
     queryKey: ["ice", account, "documents.version_deliveries", documentId, versionId],
     enabled: Boolean(account),
@@ -56,7 +58,10 @@ function DeliveryList({ documentId, versionId }: { documentId: string; versionId
       {row.registered > 0 && <div>作者已登记 {row.registered} 条</div>}
       {row.withdrawn > 0 && <div>已撤销登记 {row.withdrawn} 条</div>}
       {row.handoff_status && <div>{HANDOFF_LABELS[row.handoff_status]}{row.work_id && ` · 作品 ${row.work_id}`}</div>}
+      <button type="button" className="ice-link-btn" disabled={Boolean(target)} onClick={() => setTarget(row)}>按这次交付登记</button>
     </li>)}</ol>
+    {target && <PublicationForm target={target} documentId={documentId} draftId={target.draft_id}
+      platform={target.platform} close={() => setTarget(null)} />}
     {result.error && <ErrorNote error={result.error} onRetry={() => void (result.isFetchNextPageError
       ? result.fetchNextPage() : result.refetch())} retryLabel="重试读取交付记录" />}
     {result.hasNextPage && !result.isFetchNextPageError && <button type="button" className="ice-link-btn" disabled={result.isFetching}

@@ -52,7 +52,8 @@ _TRIAL = {
                                                               'images': 'images' in (p.get('fields') or [])}),
     'channels.delivery_record': ('platform_copy', lambda p, r: {'draft_id': p.get('draft_id', '')}),
     'channels.export_package': ('platform_export', lambda p, r: {'draft_id': p.get('draft_id', ''), 'images': int(r.get('images', 0))}),
-    'channels.publication_register': ('platform_publication', lambda p, r: {'platform': r['platform'], 'draft_id': r['draft_id']}),
+    'channels.publication_register': ('platform_publication', lambda p, r: None if r.get('replayed') else
+                                      {'platform': r['platform'], 'draft_id': r['draft_id']}),
     'channels.draft_split': ('platform_save', lambda p, r: {'platform': r['draft']['platform'], 'draft_id': r['draft']['draft_id'],
                                                              'fields': f"split:{len(r['created']) + 1}", 'images': False}),
     'channels.adapt_start': ('platform_adapt_start', lambda p, r: {'draft_id': r['draft_id']}),

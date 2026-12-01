@@ -5,57 +5,46 @@ import { Button, Input, Spinner } from "../../../components/ui";
 import { toast } from "../../../components/toast";
 import { copyPlainText } from "../../../data/clipboard";
 import { docRpc, formatTime } from "../documentsApi";
-import { PLATFORM_INFO, type FieldResult, type FieldTest, type PlatformDraft } from "./api";
+import type { FieldResult, FieldTest, PlatformDraft } from "./api";
 
+import { accountStore } from "../../../data/client";
+import { PublicationForm, refreshPublicationHistory, type RegistrationTarget } from "./PublicationForm";
 import { PackageVerification } from "./PackageVerification";
 import { HandoffPanel } from "./HandoffPanel";
 
 export function Publications({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
-  const [open, setOpen] = React.useState(false);
-  const [deliveryId, setDeliveryId] = React.useState("");
-  const register = (id: string) => { setDeliveryId(id); setOpen(true); };
-  const [url, setUrl] = React.useState("");
-  const [when, setWhen] = React.useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-  const [note, setNote] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
+  const [target, setTarget] = React.useState<RegistrationTarget | null>(null);
   const deliveries = draft.deliveries ?? [], records = draft.publications ?? [];
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await docRpc("channels.publication_register", { draft_id: draft.draft_id, delivery_id: deliveryId, url: url.trim(), published_at: new Date(when).toISOString(), note: note.trim() });
-      toast.success({ title: `已登记${draft.platform_label}作品`, detail: "登记绑定所选交付快照；之后修改平台稿不会改写这条记录。" });
-      setOpen(false); setUrl(""); setNote(""); onChanged();
-    } catch (error) { toast.error({ title: "登记失败", detail: (error as Error).message }); }
-    finally { setBusy(false); }
-  };
   const withdraw = async (recordId: string) => {
-    try { await docRpc("channels.publication_withdraw", { record_id: recordId }); onChanged(); }
+    const owner = accountStore.get();
+    try {
+      await docRpc("channels.publication_withdraw", { account_id: owner, record_id: recordId });
+      refreshPublicationHistory(owner, draft.document_id);
+      if (owner === accountStore.get()) onChanged();
+    }
     catch (error) { toast.error({ title: "撤销登记失败", detail: (error as Error).message }); }
   };
   return <section className="ice-doc-publish">
-    {draft.platform === "douyin" && <HandoffPanel draft={draft} register={register} />}
+    {draft.platform === "douyin" && <HandoffPanel draft={draft} registrationOpen={Boolean(target)} register={op => setTarget(deliveries.find(d => d.delivery_id === op.delivery_id) ?? op)} />}
     <h3>作品登记</h3>
     <p className="ice-doc-muted">在创作者后台发表后，回到这里登记作品链接和时间（作者声明，应用不自动核验）。</p>
     {records.map(record => <div key={record.record_id} className={"ice-doc-record" + (record.state === "withdrawn" ? " is-withdrawn" : "")}>
       <div className="ice-doc-row"><strong>{formatTime(record.published_at)}</strong><span className="ice-doc-chip">作者已登记</span>
         {record.state === "withdrawn" && <span className="ice-doc-chip">已撤销</span>}<span style={{ flex: 1 }} />
         {record.state === "active" && <button type="button" className="ice-link-btn" onClick={() => void withdraw(record.record_id)}>撤销登记</button>}</div>
+      <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>绑定交付 {record.delivery_id}</div>
       {record.url && <div className="ice-doc-muted" title={record.url}>{record.url}</div>}
       {record.note && <div className="ice-doc-muted">{record.note}</div>}
     </div>)}
-    {!open ? <Button size="sm" disabled={!deliveries.length} title={deliveries.length ? "" : "请先复制正文或导出图文包"} onClick={() => register(deliveries[0].delivery_id)}>登记作品链接</Button>
-      : <div className="ice-doc-form">
-        <span className="ice-doc-muted">绑定交付 {deliveryId}</span>
-        <label>作品链接（可留空）<Input value={url} placeholder={PLATFORM_INFO[draft.platform]?.linkPlaceholder} onChange={event => setUrl(event.target.value)} /></label>
-        <label>发表时间<input type="datetime-local" value={when} onChange={event => setWhen(event.target.value)} /></label>
-        <label>备注<Input value={note} maxLength={500} onChange={event => setNote(event.target.value)} /></label>
-        <div className="ice-doc-row"><Button size="sm" variant="primary" loading={busy} onClick={() => void submit()}>确认登记</Button>
-          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>取消</Button></div>
-      </div>}
+    {target ? <PublicationForm target={target} documentId={draft.document_id} draftId={draft.draft_id} platform={draft.platform}
+      close={() => setTarget(null)} onChanged={onChanged} />
+      : <Button size="sm" disabled={!deliveries.length} title={deliveries.length ? "" : "请先复制正文或导出图文包"}
+          onClick={() => setTarget(deliveries[0])}>登记最近一次交付</Button>}
     {deliveries.length > 0 && <details className="ice-doc-images"><summary>交付记录（{deliveries.length}）</summary>
       <ol>{deliveries.map(item => <li key={item.delivery_id}>{formatTime(item.created_at)} · {item.kind === "export" ? "导出图文包" : "复制正文"}
         · {item.channel_name} · {item.images} 张图 · 第 {item.draft_revision} 版稿
         <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span>
+        <button type="button" className="ice-link-btn" disabled={Boolean(target)} onClick={() => setTarget(item)}>按这次交付登记</button>
         {item.kind === "export" && <>
           <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>{item.destination}</div>
           <PackageVerification draftId={draft.draft_id} deliveryId={item.delivery_id} />

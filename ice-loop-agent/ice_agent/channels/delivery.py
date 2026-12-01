@@ -4,12 +4,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
 from ..documents.schema import DocumentError
-from ..domain.types import new_id, now_iso
+from ..domain.types import new_id, now_iso, sha256_json
 from ..image_memory import serialized_image_decode
 from . import common, platforms
 from .common import IMAGE_SUFFIX, safe_file_name
@@ -157,18 +158,20 @@ class DeliveryMixin:
         return [{k: r[k] for k in r.keys() if k != 'account_id'} for r in rows]
 
     def publication_register(self, params: dict) -> dict:
-        draft = self._row(params.get('draft_id'))
-        delivered = self.conn.execute('SELECT delivery_id FROM platform_deliveries WHERE account_id=? AND draft_id=?'
-                                      ' ORDER BY created_at DESC, rowid DESC', (self.account_id, draft['draft_id'])).fetchall()
-        if not delivered:
-            raise DocumentError('这份平台稿还没有复制或导出过，请先交付再登记作品')
-        delivery_id = params.get('delivery_id') or delivered[0]['delivery_id']
-        if delivery_id not in {r['delivery_id'] for r in delivered}:
+        request_id = params.get('request_id')
+        delivery_id = params.get('delivery_id')
+        published_at = params.get('published_at')
+        if delivery_id is not None and not isinstance(delivery_id, str):
             raise DocumentError('交付记录与平台稿不一致')
+        if 'request_id' in params:
+            if not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', request_id):
+                raise DocumentError('登记请求标识无效')
+            if not delivery_id or not isinstance(published_at, str) or not published_at:
+                raise DocumentError('请指定本次登记的交付和发表时间')
         url = params.get('url', '')
         if not isinstance(url, str) or len(url) > 2000 or (url.strip() and not url.strip().startswith(('https://', 'http://'))):
             raise DocumentError('作品链接需为 http(s) 地址，可留空')
-        published_at = params.get('published_at') or now_iso()
+        published_at = published_at or now_iso()
         try:
             datetime.fromisoformat(str(published_at))
         except ValueError:
@@ -176,14 +179,33 @@ class DeliveryMixin:
         note = params.get('note', '')
         if not isinstance(note, str) or len(note) > 500:
             raise DocumentError('备注最多 500 字')
-        delivery = self.conn.execute('SELECT channel_id FROM platform_deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
-        record_id = new_id('ppub')
+        # Older callers may omit the delivery. Resolve their latest receipt under the same write lock.
+        record_id = 'ppub-' + sha256_json([self.account_id, request_id]) if request_id else new_id('ppub')
         with self.store.transaction():
+            draft = self._row(params.get('draft_id'))
+            scope = 'SELECT delivery_id, channel_id FROM platform_deliveries WHERE account_id=? AND draft_id=?'
+            args = (self.account_id, draft['draft_id'])
+            if not delivery_id:
+                delivery = self.conn.execute(scope + ' ORDER BY created_at DESC, rowid DESC LIMIT 1', args).fetchone()
+            else:
+                delivery = self.conn.execute(scope + ' AND delivery_id=?', (*args, delivery_id)).fetchone()
+            if not delivery:
+                raise DocumentError('交付记录与平台稿不一致' if delivery_id else '这份平台稿还没有复制或导出过，请先交付再登记作品')
+            fields = {'draft_id': draft['draft_id'], 'delivery_id': delivery['delivery_id'], 'url': url.strip(),
+                      'published_at': str(published_at), 'note': note.strip()}
+            lookup = 'SELECT * FROM platform_publications WHERE account_id=? AND record_id=?'
+            key = (self.account_id, record_id)
+            existing = self.conn.execute(lookup, key).fetchone() if request_id else None
+            if existing:
+                if any(existing[k] != v for k, v in fields.items()):
+                    raise DocumentError('同一登记请求的交付或填写内容已变化，请核对原登记')
+                return {**{k: existing[k] for k in existing.keys() if k != 'account_id'}, 'replayed': True}
             self.conn.execute('INSERT INTO platform_publications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                              (record_id, self.account_id, draft['document_id'], draft['draft_id'], delivery_id,
-                               draft['platform'], delivery['channel_id'], url.strip(), str(published_at), note.strip(),
+                              (record_id, self.account_id, draft['document_id'], fields['draft_id'], fields['delivery_id'],
+                               draft['platform'], delivery['channel_id'], fields['url'], fields['published_at'], fields['note'],
                                'user_registered', 'active', now_iso()))
-        return next(r for r in self._publications(draft['draft_id']) if r['record_id'] == record_id)
+            row = self.conn.execute(lookup, key).fetchone()
+            return {k: row[k] for k in row.keys() if k != 'account_id'}
 
     def publication_withdraw(self, params: dict) -> dict:
         record_id = params.get('record_id')

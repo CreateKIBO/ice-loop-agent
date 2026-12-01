@@ -9,7 +9,7 @@ type Operation = {
 };
 type History = { available: boolean; operations: Operation[] };
 
-export function HandoffPanel({ draft, register }: { draft: PlatformDraft; register: (id: string) => void }) {
+export function HandoffPanel({ draft, register, registrationOpen }: { draft: PlatformDraft; register: (op: Operation) => void; registrationOpen: boolean }) {
   const exports = (draft.deliveries ?? []).filter(item => item.kind === "export");
   const [selected, select] = React.useState("");
   const item = exports.find(row => row.delivery_id === selected) ?? exports[0];
@@ -49,7 +49,7 @@ export function HandoffPanel({ draft, register }: { draft: PlatformDraft; regist
       {op.status === "needs_check" && <p>{op.reason === "timeout" ? "请求超时。" : op.reason === "interrupted" ? "上次操作被程序退出中断。" : "交接回执尚未核实。"}核对时只查询这次操作。</p>}
       {history.available && op.status === "waiting" && <Button size="sm" disabled={busy} onClick={() => void run("channels.h5_cancel", { op_id: op.op_id })}>取消交接</Button>}
       {history.available && ["waiting","needs_check","handed_off"].includes(op.status) && <Button size="sm" disabled={busy} onClick={() => void run("channels.h5_check", { op_id: op.op_id })}>核对原操作</Button>}
-      {op.status !== "published" && <Button size="sm" onClick={() => register(op.delivery_id)}>按此交付人工登记</Button>}
+      {op.status !== "published" && <Button size="sm" disabled={registrationOpen} onClick={() => register(op)}>按此交付人工登记</Button>}
     </div>)}
     <Button size="sm" variant="ghost" disabled={busy} onClick={refresh}>刷新交接记录</Button>
     {error && <p role="alert">{error}</p>}
