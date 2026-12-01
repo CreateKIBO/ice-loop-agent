@@ -100,21 +100,29 @@ class ChannelsHandler(Handler):
         from ..channels.adapt import PlatformAdapt, release
         from ..domain.store import Store
         try:
+            if cancel.is_set():
+                return
             from ..skills import selection_for_document
             with closing(Store(self.service.runtime / 'app.db')) as probe:
+                # Cancellation can commit between insertion and registration of the in-memory event.
+                pending = probe.conn.execute(
+                    "SELECT 1 FROM platform_proposals WHERE proposal_id=? AND account_id=? AND status='generating'",
+                    (proposal_id, account['id'])).fetchone()
+                if not pending:
+                    return
                 selection = selection_for_document(probe, account['id'], request['document_id'])
             engine, cfg, store = self.service._app(account_id=account['id'], skill_selection=selection)
-        except Exception as error:  # 模型/账号配置不可用：如实记在建议上
-            release(proposal_id)
+            with closing(store):
+                if cancel.is_set():
+                    return
+                engine.router.cancelled = cancel.is_set
+                PlatformAdapt(self.service, store, account).run(
+                    proposal_id, request, lambda req: engine.router.generate(req, max_attempts=1), profile=cfg.profile)
+        except Exception as error:
             with closing(Store(self.service.runtime / 'app.db')) as store:
                 PlatformAdapt(self.service, store, account)._finish(proposal_id, error=str(error) or 'AI 改编无法启动')
-            return
-        try:
-            engine.router.cancelled = cancel.is_set
-            PlatformAdapt(self.service, store, account).run(
-                proposal_id, request, lambda req: engine.router.generate(req, max_attempts=1), profile=cfg.profile)
         finally:
-            store.close()
+            release(proposal_id)
 
     @staticmethod
     def _trial(store: Any, account: dict, method: str, params: dict, result: dict) -> None:

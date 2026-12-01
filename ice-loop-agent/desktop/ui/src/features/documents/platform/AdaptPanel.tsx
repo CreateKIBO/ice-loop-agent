@@ -19,22 +19,56 @@ export function AdaptPanel({ draft, dirty, settled, here, onApplied }: {
   const [pick, setPick] = React.useState<Partial<Record<AdaptField, boolean>>>({});
   const [busy, setBusy] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async () => {
-    try {
-      const rows = await docRpc<AdaptProposal[]>("channels.adapt_list", { draft_id: draft.draft_id });
-      if (here()) setProposal(rows.find(r => r.status === "generating" || r.status === "ready") ?? rows[0] ?? null);
-    } catch { /* 读取失败不影响编辑 */ }
-  }, [draft.draft_id, here]);
-  React.useEffect(() => { if (open) void load(); }, [open, load]);
-  // 生成中轮询（2 秒）；离开或完成即停止。
+  const epoch = React.useRef(0);
+  const acting = React.useRef(false);
+  const [reload, setReload] = React.useState(0);
+  const [loaded, setLoaded] = React.useState(false);
+
   React.useEffect(() => {
-    if (proposal?.status !== "generating") return;
-    const timer = window.setInterval(() => {
-      void docRpc<AdaptProposal>("channels.adapt_get", { proposal_id: proposal.proposal_id })
-        .then(value => { if (here()) setProposal(value); }).catch(() => undefined);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [proposal?.status, proposal?.proposal_id, here]);
+    setLoaded(false);
+    if (!open || acting.current) return;
+    const read = ++epoch.current;
+    void docRpc<AdaptProposal[]>("channels.adapt_list", { draft_id: draft.draft_id }).then(rows => {
+      if (here() && read === epoch.current)
+        setProposal(rows.find(r => r.status === "generating" || r.status === "ready") ?? rows[0] ?? null);
+    }).catch(() => undefined).finally(() => {
+      if (here() && read === epoch.current) setLoaded(true);
+    });
+    return () => { epoch.current++; };
+  }, [draft.draft_id, here, open, reload]);
+
+  React.useEffect(() => {
+    if (!open || !loaded || busy || proposal?.status !== "generating") return;
+    const read = epoch.current;
+    const id = proposal.proposal_id;
+    let active = true;
+    let timer: number;
+    const current = () => active && here() && epoch.current === read;
+    const poll = async () => {
+      if (!current()) return;
+      try {
+        const value = await docRpc<AdaptProposal>("channels.adapt_get", { proposal_id: id });
+        if (!current()) return;
+        setProposal(previous => previous?.proposal_id === id && previous.status === "generating" ? value : previous);
+        if (value.status !== "generating") return;
+      } catch { /* 短暂读取失败，下次继续查同一条建议。 */ }
+      if (current()) timer = window.setTimeout(poll, 2000);
+    };
+    timer = window.setTimeout(poll, 2000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, loaded, busy, proposal?.status, proposal?.proposal_id, here]);
+
+  const begin = (action: string) => {
+    if (acting.current) return false;
+    acting.current = true;
+    epoch.current++;
+    setBusy(action);
+    return true;
+  };
+  const finish = () => {
+    acting.current = false;
+    if (here()) { setBusy(null); setLoaded(true); }
+  };
   React.useEffect(() => {
     if (proposal?.status === "ready") setPick(Object.fromEntries(Object.keys(proposal.result).map(f =>
       [f, !proposal.stale?.[f as AdaptField] && !proposal.checks[f as AdaptField]])));
@@ -42,22 +76,23 @@ export function AdaptPanel({ draft, dirty, settled, here, onApplied }: {
 
   const start = async () => {
     const fields = available.filter(f => want[f]);
-    if (!fields.length) return;
-    setBusy("start");
+    if (!fields.length || !begin("start")) return;
     try {
       const current = await settled();
+      if (!here()) return;
       const value = await docRpc<AdaptProposal>("channels.adapt_start", { draft_id: current.draft_id, revision: current.revision,
         fields, instruction: instruction.trim() });
       if (here()) setProposal(value);
-    } catch (problem) { if (here()) toast.error({ title: "没有发起改编", detail: (problem as Error).message }); }
-    finally { if (here()) setBusy(null); }
+    } catch (problem) {
+      if (here()) { toast.error({ title: "没有发起改编", detail: (problem as Error).message }); setReload(n => n + 1); }
+    } finally { finish(); }
   };
   const decide = async (action: "apply" | "dismiss" | "cancel") => {
-    if (!proposal) return;
-    setBusy(action);
+    if (!proposal || !begin(action)) return;
     try {
       if (action === "apply") {
         const current = await settled();
+        if (!here()) return;
         const fields = (Object.keys(pick) as AdaptField[]).filter(f => pick[f]);
         const value = await docRpc<{ proposal: AdaptProposal; draft: PlatformDraft }>("channels.adapt_apply",
           { proposal_id: proposal.proposal_id, revision: current.revision, fields });
@@ -70,8 +105,8 @@ export function AdaptPanel({ draft, dirty, settled, here, onApplied }: {
         if (here()) setProposal(value);
       }
     } catch (problem) {
-      if (here()) { toast.error({ title: "操作没有完成", detail: (problem as Error).message }); void load(); }
-    } finally { if (here()) setBusy(null); }
+      if (here()) { toast.error({ title: "操作没有完成", detail: (problem as Error).message }); setReload(n => n + 1); }
+    } finally { finish(); }
   };
 
   const show = (field: AdaptField, value: unknown) => {

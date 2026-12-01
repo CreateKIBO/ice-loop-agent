@@ -115,13 +115,15 @@ class TestAdapt(AdaptFixture):
         self.router.reply = lambda request: (_ for _ in ()).throw(RuntimeError('模型未配置'))
         failed = self.call('channels.adapt_start', draft_id=draft['draft_id'], revision=1, fields=['title'])
         self.assertEqual((failed['status'], failed['error']), ('failed', '模型未配置'))
-        # 后台丢失的“生成中”建议在下次读取时如实标为中断，并允许重新发起
+        # 后台丢失的“生成中”建议在启动恢复时如实标为中断，并允许重新发起
         held = PlatformAdapt(self.service, self.store, self.account, submit=lambda *a: None)
         pending = held.start({'draft_id': draft['draft_id'], 'revision': 1, 'fields': ['title']})
         self.assertEqual(pending['status'], 'generating')
         with self.assertRaises(DocumentError):
             held.start({'draft_id': draft['draft_id'], 'revision': 1, 'fields': ['body']})
         adapt_module.release(pending['proposal_id'])
+        self.assertEqual(held.list({'draft_id': draft['draft_id']})[0]['status'], 'generating')
+        adapt_module.recover_platform_adaptations(self.store)
         self.assertEqual(held.list({'draft_id': draft['draft_id']})[0]['status'], 'failed')
         other = PlatformAdapt(self.service, self.store, {'id': 'acct-b'})
         with self.assertRaises(DocumentError):
