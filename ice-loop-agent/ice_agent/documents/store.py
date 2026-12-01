@@ -368,7 +368,7 @@ class DocumentStore:
         if reason:
             raise DocumentError(f'「{document["title"] or "未命名文章"}」{reason}')
         key = (document_id, self.account_id)
-        for table in ('platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries', 'platform_drafts',
+        for table in ('douyin_handoffs', 'platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries', 'platform_drafts',
                       'document_proposals', 'publication_records', 'document_deliveries', 'document_import_originals',
                       'document_versions', 'document_working'):
             self.conn.execute(f'DELETE FROM {table} WHERE document_id=? AND account_id=?', key)

@@ -7,8 +7,12 @@ import { copyPlainText } from "../../../data/clipboard";
 import { docRpc, formatTime } from "../documentsApi";
 import { PLATFORM_INFO, type FieldResult, type FieldTest, type PlatformDraft } from "./api";
 
+import { HandoffPanel } from "./HandoffPanel";
+
 export function Publications({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
   const [open, setOpen] = React.useState(false);
+  const [deliveryId, setDeliveryId] = React.useState("");
+  const register = (id: string) => { setDeliveryId(id); setOpen(true); };
   const [url, setUrl] = React.useState("");
   const [when, setWhen] = React.useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16));
   const [note, setNote] = React.useState("");
@@ -17,8 +21,8 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
   const submit = async () => {
     setBusy(true);
     try {
-      await docRpc("channels.publication_register", { draft_id: draft.draft_id, url: url.trim(), published_at: new Date(when).toISOString(), note: note.trim() });
-      toast.success({ title: `已登记${draft.platform_label}作品`, detail: "登记绑定最近一次交付的快照；之后修改平台稿不会改写这条记录。" });
+      await docRpc("channels.publication_register", { draft_id: draft.draft_id, delivery_id: deliveryId, url: url.trim(), published_at: new Date(when).toISOString(), note: note.trim() });
+      toast.success({ title: `已登记${draft.platform_label}作品`, detail: "登记绑定所选交付快照；之后修改平台稿不会改写这条记录。" });
       setOpen(false); setUrl(""); setNote(""); onChanged();
     } catch (error) { toast.error({ title: "登记失败", detail: (error as Error).message }); }
     finally { setBusy(false); }
@@ -28,6 +32,7 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
     catch (error) { toast.error({ title: "撤销登记失败", detail: (error as Error).message }); }
   };
   return <section className="ice-doc-publish">
+    {draft.platform === "douyin" && <HandoffPanel draft={draft} register={register} />}
     <h3>作品登记</h3>
     <p className="ice-doc-muted">在创作者后台发表后，回到这里登记作品链接和时间（作者声明，应用不自动核验）。</p>
     {records.map(record => <div key={record.record_id} className={"ice-doc-record" + (record.state === "withdrawn" ? " is-withdrawn" : "")}>
@@ -37,8 +42,9 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
       {record.url && <div className="ice-doc-muted" title={record.url}>{record.url}</div>}
       {record.note && <div className="ice-doc-muted">{record.note}</div>}
     </div>)}
-    {!open ? <Button size="sm" disabled={!deliveries.length} title={deliveries.length ? "" : "请先复制正文或导出图文包"} onClick={() => setOpen(true)}>登记作品链接</Button>
+    {!open ? <Button size="sm" disabled={!deliveries.length} title={deliveries.length ? "" : "请先复制正文或导出图文包"} onClick={() => register(deliveries[0].delivery_id)}>登记作品链接</Button>
       : <div className="ice-doc-form">
+        <span className="ice-doc-muted">绑定交付 {deliveryId}</span>
         <label>作品链接（可留空）<Input value={url} placeholder={PLATFORM_INFO[draft.platform]?.linkPlaceholder} onChange={event => setUrl(event.target.value)} /></label>
         <label>发表时间<input type="datetime-local" value={when} onChange={event => setWhen(event.target.value)} /></label>
         <label>备注<Input value={note} maxLength={500} onChange={event => setNote(event.target.value)} /></label>

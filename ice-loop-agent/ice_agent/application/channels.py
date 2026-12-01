@@ -28,7 +28,9 @@ _ADAPT = {'channels.adapt_start': 'start', 'channels.adapt_list': 'list', 'chann
 # v3.32 平台后台实测：样稿、逐项记录与对照报告（ice_agent/channels/fieldtest.py）
 _FIELD = {'channels.samples_create': 'samples_create', 'channels.field_tests': 'list', 'channels.field_test_create': 'create',
           'channels.field_test_save': 'save', 'channels.field_report': 'report'}
-METHODS = frozenset(_ROUTES) | frozenset(_ADAPT) | frozenset(_FIELD)
+_H5 = {'channels.h5_history': 'history', 'channels.h5_start': 'start',
+       'channels.h5_check': 'check', 'channels.h5_cancel': 'cancel'}
+METHODS = frozenset(_H5) | frozenset(_ROUTES) | frozenset(_ADAPT) | frozenset(_FIELD)
 
 
 def _saved(params: dict, result: dict) -> dict | None:
@@ -70,6 +72,10 @@ class ChannelsHandler(Handler):
         if params.get('account_id') not in (None, account['id']):
             raise ValueError('公众号已切换，请刷新后重试')
         with closing(Store(self.service.runtime / 'app.db')) as store:
+            if method in _H5:
+                from ..channels.handoff import Handoffs
+                handler = Handoffs(ChannelService(self.service, store, account), getattr(self.service, 'douyin_h5_adapter', None))
+                return getattr(handler, _H5[method])(params)
             if method in _ADAPT:
                 result = self._adapt(store, account, method, params)
             elif method in _FIELD:

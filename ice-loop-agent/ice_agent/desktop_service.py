@@ -55,6 +55,8 @@ class DesktopService:
         store.conn.commit()
         from .tasks import TaskQueue
         TaskQueue(store).recover_after_restart()
+        from .channels.handoff import recover_handoffs
+        recover_handoffs(store)
         from .creative_chat import initialize_chat
         initialize_chat(store)
         from .task_lifecycle import initialize_tasks

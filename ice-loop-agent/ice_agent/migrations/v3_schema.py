@@ -281,3 +281,20 @@ def _platform_rule_overrides(conn: sqlite3.Connection) -> None:
         " value INTEGER NOT NULL, hard INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL,"
         " updated_at TEXT NOT NULL, PRIMARY KEY(account_id, platform, channel_id, rule_key))"
     )
+
+
+@migration(35, "抖音 H5 交接操作、导出快照与核对证据")
+def _douyin_handoffs(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE douyin_handoffs (
+            op_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL,
+            draft_id TEXT NOT NULL, delivery_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+            channel_name TEXT NOT NULL, fingerprint TEXT NOT NULL, subject_id TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('starting','waiting','handed_off','cancelling',
+                'needs_check','cancelled','expired','published')),
+            reason TEXT NOT NULL DEFAULT '', handed_at TEXT, receipt_id TEXT NOT NULL DEFAULT '', work_id TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
+            UNIQUE(account_id, channel_id, fingerprint)
+        )
+    """)
+    conn.execute("CREATE INDEX idx_handoff_history ON douyin_handoffs(account_id,draft_id)")

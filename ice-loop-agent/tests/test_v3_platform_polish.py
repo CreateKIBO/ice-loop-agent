@@ -141,15 +141,15 @@ class TestEngineeringAcceptance(Fixture):
                                 (document_id, rendered['version_id']))
         self.store.conn.commit()
         self.store.close()
-        with closing(sqlite3.connect(self.runtime / 'app.db')) as db:  # 合成 v30 旧库：去掉 31–34 的表与记录
-            for table in ('platform_rule_overrides', 'platform_field_tests', 'platform_proposals', 'platform_publications',
+        with closing(sqlite3.connect(self.runtime / 'app.db')) as db:  # 合成 v30 旧库：去掉 31–35 的表与记录
+            for table in ('douyin_handoffs', 'platform_rule_overrides', 'platform_field_tests', 'platform_proposals', 'platform_publications',
                           'platform_deliveries', 'platform_drafts', 'channel_accounts'):
                 db.execute(f'DROP TABLE {table}')
             db.execute('DELETE FROM schema_migrations WHERE version>=31')
             db.execute('PRAGMA user_version=30')
             db.commit()
         self.store = Store(self.runtime / 'app.db')  # 重新打开即升级
-        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 34)
+        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 35)
         docs = DocumentService(self.service, self.store, self.account)
         channels = ChannelService(self.service, self.store, self.account)
         self.assertEqual(docs.publications({'document_id': document_id})[0]['delivery_id'], exported['delivery_id'])
