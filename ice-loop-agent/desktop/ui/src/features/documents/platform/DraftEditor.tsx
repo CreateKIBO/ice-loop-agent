@@ -265,7 +265,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
       </section>
 
       <h4 className="ice-platform-group">检查</h4>
-      {draft.notices.length > 0 && <details className="ice-doc-images" open={draft.notices.some(n => ["image_slot", "run_output", "copied", "summary", "split"].includes(n.kind) || Boolean(n.excerpt))}>
+      {draft.notices.length > 0 && <details className="ice-doc-images" open={draft.notices.some(n => ["image_slot", "run_output", "copied", "summary", "split", "images_truncated"].includes(n.kind) || Boolean(n.excerpt))}>
         <summary>来源转换说明（{draft.notices.length}）</summary>
         <ul className="ice-doc-issues">{draft.notices.map((notice, index) => {
           const present = notice.excerpt ? local.body.includes(notice.excerpt) : false;

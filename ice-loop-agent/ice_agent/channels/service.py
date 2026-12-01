@@ -131,6 +131,7 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
                       'images': [{**i, 'aspect': i['aspect'] if i['aspect'] in spec.aspects else 'original'} for i in origin['images']]}
             edited = {k: True for k, v in copied.items() if v != derived[k]}
             derived.update(copied)
+            derived['notices'] = [n for n in derived['notices'] if n['kind'] != 'images_truncated']
             source_label = platforms.get(origin['platform']).label
             derived['notices'].insert(0, {'block_id': '', 'kind': 'copied',
                                           'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})

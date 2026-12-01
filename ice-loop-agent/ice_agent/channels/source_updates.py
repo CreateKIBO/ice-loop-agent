@@ -5,6 +5,7 @@ from ..documents.schema import DocumentError
 from . import common, platforms
 
 FIELDS = ('title', 'body', 'images')
+IMAGE_NOTICES = {'image_unavailable', 'images_truncated'}
 
 
 def _same_source(a: dict, b: dict) -> bool:
@@ -32,8 +33,12 @@ class SourceUpdatesMixin:
         derived = spec.derive(version['content'], version['title'])
         usable = self._usable(derived)
         changed = {key: before[key] != derived[key] for key in FIELDS}
-        if len(usable) != len(derived['images']):
-            changed['images'] = True  # Review the omissions alongside the source changes.
+        # A change past the local capacity can alter the omission report while
+        # leaving every retained image identical.
+        before_notices = [n for n in before['notices'] if n['kind'] in IMAGE_NOTICES]
+        after_notices = [n for n in derived['notices'] if n['kind'] in IMAGE_NOTICES]
+        if before_notices != after_notices:
+            changed['images'] = True
         # The same resource may appear more than once, with distinct author-selected crops.
         aspects = defaultdict(deque)
         for image in draft['images']:
@@ -77,11 +82,11 @@ class SourceUpdatesMixin:
             values = {key: comparison['candidate'][key] for key in fields}
             values.update(source_version_id=version['version_id'], source_content_hash=version['content_hash'],
                           ignored_version_id=None, edited={k: v for k, v in draft['edited'].items() if k not in fields})
-            if 'body' in fields:
-                values['notices'] = comparison['notices']
-            elif 'images' in fields:
-                values['notices'] = ([n for n in draft['notices'] if n['kind'] != 'image_unavailable']
-                                     + [n for n in comparison['notices'] if n['kind'] == 'image_unavailable'])
+            if 'body' in fields or 'images' in fields:
+                text_notices = comparison['notices'] if 'body' in fields else draft['notices']
+                image_notices = comparison['notices'] if 'images' in fields else draft['notices']
+                values['notices'] = ([n for n in text_notices if n['kind'] not in IMAGE_NOTICES]
+                                     + [n for n in image_notices if n['kind'] in IMAGE_NOTICES])
             self._write(draft['draft_id'], values)
             updated = self._row(draft['draft_id'])
         return self._view(updated)

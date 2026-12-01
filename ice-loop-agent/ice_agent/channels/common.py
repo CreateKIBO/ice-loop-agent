@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import chain, groupby
 from typing import Any, Callable
 
-from ..documents.schema import DocumentError, iter_blocks, plain_text_of
+from ..documents.schema import DocumentError, plain_text_of
 from ..domain.types import sha256_json
 
 MAX_ACTIVE_DRAFTS = 30
@@ -52,61 +53,94 @@ def _text(node: dict) -> str:
     return re.sub(r'[ \t]+\n', '\n', plain_text_of(node)).strip()
 
 
-def _list_lines(node: dict, ordered: bool) -> list[str]:
-    lines = []
-    for index, item in enumerate(node.get('content') or [], start=1):
-        text = re.sub(r'\s*\n\s*', ' ', _text(item))
-        if text:
-            lines.append((f'{index}. ' if ordered else '· ') + text)
-    return lines
+def _text_part(kind: str, text: str, block_id: str) -> dict:
+    return {'type': 'text', 'kind': kind, 'text': text, 'block_id': block_id}
+
+
+def _container_parts(parts, kind: str, block_id: str):
+    """Keep consecutive prose together, but never move it across media or a conversion notice."""
+    after_image = False
+    for prose, group in groupby(parts, lambda p: p['type'] == 'text' and p['kind'] not in ('code', 'raw', 'quote', 'group_caption')):
+        if not prose:
+            for part in group:
+                yield part
+                after_image = part['type'] == 'image'
+            continue
+        run = list(group)
+        text = '\n'.join(p['text'] for p in run)
+        part = _text_part(kind, '「' + text + '」' if kind == 'quote' else text, block_id)
+        # A quote following a top-level image is not its caption. A paragraph immediately
+        # after an image inside the quote is eligible, without the generated quotation marks.
+        part['caption_text'] = '' if kind == 'quote' and not after_image else _caption_text(run[0])
+        yield part
+        after_image = False
+
+
+def _caption_text(part: dict) -> str:
+    if 'caption_text' in part:
+        return part['caption_text']
+    return part['text'] if part.get('kind') in ('paragraph', 'callout', 'list') else ''
+
+
+def _list_parts(node: dict):
+    attrs = node.get('attrs') or {}
+    for index, item in enumerate(node.get('content') or [], start=attrs.get('start', 1)):
+        marker = f'{index}. ' if node['type'] == 'orderedList' else '· '
+        for part in _walk(item.get('content') or []):
+            if marker and part['type'] == 'text' and part['kind'] not in ('raw', 'code', 'group_caption') and part['text']:
+                part = {**part, 'text': marker + part['text'], 'caption_text': _caption_text(part)}
+                marker = ''
+            yield part
+
+
+def _walk(nodes):
+    for node in nodes:
+        kind = node['type']
+        attrs = node.get('attrs') or {}
+        block_id = attrs.get('id', '')
+        children = node.get('content') or []
+        if kind in ('paragraph', 'heading', 'codeBlock', 'rawHtml', 'rawBlock'):
+            label = {'codeBlock': 'code', 'rawHtml': 'raw', 'rawBlock': 'raw'}.get(kind, kind)
+            text = _text(node)
+            if text or label == 'raw':
+                yield _text_part(label, text, block_id)
+        elif kind in ('bulletList', 'orderedList'):
+            yield from _container_parts(_list_parts(node), 'list', block_id)
+        elif kind == 'blockquote':
+            yield from _container_parts(_walk(children), 'quote', block_id)
+        elif kind == 'callout':
+            title = attrs.get('title')
+            heading = [_text_part('callout', title, block_id)] if title else []
+            yield from _container_parts(chain(heading, _walk(children)), 'callout', block_id)
+        elif kind in ('articleImage', 'imageGroup'):
+            items = [attrs] if kind == 'articleImage' else attrs.get('images') or []
+            for item in items:
+                yield {'type': 'image', 'resource_id': item['resourceId'], 'caption': item.get('caption', ''),
+                       'block_id': block_id}
+            if kind == 'imageGroup' and attrs.get('caption'):
+                yield _text_part('group_caption', attrs['caption'], block_id)
+        elif kind == 'horizontalRule':
+            yield {'type': 'break', 'block_id': block_id}
+        elif kind == 'imageSlot':
+            yield {'type': 'missing', 'kind': 'image_slot', 'block_id': block_id,
+                   'label': str(attrs.get('caption') or attrs.get('figureNo'))}
+        elif kind == 'runOutput':
+            yield {'type': 'missing', 'kind': 'run_output', 'block_id': block_id, 'label': ''}
 
 
 def read_blocks(content: dict) -> list[dict]:
-    """把母稿顶层块读成有序片段：text（kind 标明来源类型）或 image；不认识的类型也留下说明。"""
-    out: list[dict] = []
-    for node in content['doc']['content']:
-        kind = node.get('type')
-        attrs = node.get('attrs') or {}
-        block_id = attrs.get('id', '')
-        if kind in ('paragraph', 'heading', 'callout'):
-            text = _text(node)
-            if text:
-                out.append({'type': 'text', 'kind': kind, 'text': text, 'block_id': block_id})
-        elif kind in ('bulletList', 'orderedList'):
-            lines = _list_lines(node, kind == 'orderedList')
-            if lines:
-                out.append({'type': 'text', 'kind': 'list', 'text': '\n'.join(lines), 'block_id': block_id})
-        elif kind == 'blockquote':
-            text = _text(node)
-            if text:
-                out.append({'type': 'text', 'kind': 'quote', 'text': '「' + text + '」', 'block_id': block_id})
-        elif kind == 'codeBlock':
-            text = _text(node)
-            if text:
-                out.append({'type': 'text', 'kind': 'code', 'text': text, 'block_id': block_id})
-        elif kind in ('rawHtml', 'rawBlock'):
-            out.append({'type': 'text', 'kind': 'raw', 'text': _text(node), 'block_id': block_id})
-        elif kind == 'articleImage':
-            out.append({'type': 'image', 'resource_id': attrs['resourceId'], 'caption': attrs.get('caption', ''), 'block_id': block_id})
-        elif kind == 'imageGroup':
-            for item in attrs.get('images') or []:
-                out.append({'type': 'image', 'resource_id': item['resourceId'], 'caption': item.get('caption', ''), 'block_id': block_id})
-        elif kind == 'imageSlot':
-            out.append({'type': 'missing', 'kind': 'image_slot', 'block_id': block_id,
-                        'label': str(attrs.get('caption') or attrs.get('figureNo'))})
-        elif kind == 'runOutput':
-            out.append({'type': 'missing', 'kind': 'run_output', 'block_id': block_id, 'label': ''})
-    # 列表、引用内部的图片（深层）按出现顺序补在后面，避免漏图。
-    top = {id(n) for n in content['doc']['content']}
-    for node in iter_blocks(content):
-        if id(node) not in top and node.get('type') == 'articleImage':
-            attrs = node.get('attrs') or {}
-            out.append({'type': 'image', 'resource_id': attrs['resourceId'], 'caption': attrs.get('caption', ''),
-                        'block_id': attrs.get('id', '')})
-    return out
+    """Read frozen document blocks in author order, including nested lists and groups."""
+    return list(_walk(content['doc']['content']))
 
 
-def ordered_images(content: dict, parts: list[dict], caption: Callable[[int, dict], str] | None = None) -> list[dict]:
+def next_caption(parts: list[dict], index: int) -> str:
+    if index + 1 < len(parts) and parts[index + 1]['type'] == 'text':
+        return _caption_text(parts[index + 1])
+    return ''
+
+
+def ordered_images(content: dict, parts: list[dict], caption: Callable[[int, dict], str] | None = None,
+                   *, notices: list[dict] | None = None) -> list[dict]:
     """图片按母稿顺序；母稿指定的封面放第一张（它若也在正文里，移到首位而不是重复）。"""
     images = []
     for index, part in enumerate(parts):
@@ -118,6 +152,10 @@ def ordered_images(content: dict, parts: list[dict], caption: Callable[[int, dic
         existing = next((i for i, image in enumerate(images) if image['resource_id'] == cover), None)
         first = images.pop(existing) if existing is not None else {'resource_id': cover, 'caption': '封面', 'aspect': 'original'}
         images.insert(0, first)
+    if notices is not None and len(images) > STORE_IMAGES_MAX:
+        notices.append({'block_id': '', 'kind': 'images_truncated',
+                        'message': f'按封面和正文顺序共 {len(images)} 张，按本地容量选取前 {STORE_IMAGES_MAX} 张，'
+                                   f'其余 {len(images) - STORE_IMAGES_MAX} 张仍在母稿中。'})
     return images[:STORE_IMAGES_MAX]
 
 

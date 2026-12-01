@@ -34,7 +34,7 @@ def derive(content: dict, title: str) -> dict:
                             'excerpt': part['text'][:2000], 'in_body': bool(part['text'])})
     notices.extend(common.missing_notices(parts))
     return {'title': title.strip()[:STORE_TITLE_MAX], 'body': '\n\n'.join(paragraphs)[:STORE_BODY_MAX],
-            'topics': [], 'images': common.ordered_images(content, parts), 'notices': notices}
+            'topics': [], 'images': common.ordered_images(content, parts, notices=notices), 'notices': notices}
 
 
 def export_texts(draft: dict) -> dict[str, str]:

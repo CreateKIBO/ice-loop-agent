@@ -35,12 +35,7 @@ def derive(content: dict, title: str) -> dict:
     parts = common.read_blocks(content)
 
     def caption(index: int, part: dict) -> str:
-        if part['caption']:
-            return part['caption']
-        following = next((p for p in parts[index + 1:] if p['type'] != 'missing'), None)
-        if following and following['type'] == 'text' and following['kind'] in ('paragraph', 'list', 'callout'):
-            return _first_sentence(following['text'])
-        return ''
+        return part['caption'] or _first_sentence(common.next_caption(parts, index))
 
     summary = ((content.get('info') or {}).get('summary') or '').strip()
     used: list[str] = []
@@ -61,7 +56,7 @@ def derive(content: dict, title: str) -> dict:
         notices.append({'block_id': '', 'kind': 'summary',
                         'message': ('作品描述取自文章摘要' if summary else f'作品描述只取了开头 {len(used)} 段')
                         + f'；母稿共 {total} 段文字，其余步骤可写进逐图说明或删去'})
-    labels = {'code': '代码块', 'raw': '表格/原件', 'quote': '引用'}
+    labels = {'code': '代码块', 'raw': '表格/原件', 'quote': '引用', 'group_caption': '组图总说明'}
     for part in parts:  # 每个没进入描述的特殊块单独说明，并附原文，便于“制图”加入图集
         if part['type'] == 'text' and part['kind'] in labels and part['text'] and part['text'] not in used:
             notices.append({'block_id': part['block_id'], 'kind': part['kind'],
@@ -69,7 +64,7 @@ def derive(content: dict, title: str) -> dict:
                             'excerpt': part['text'][:2000], 'in_body': False})
     notices.extend(common.missing_notices(parts))
     return {'title': title.strip()[:STORE_TITLE_MAX], 'body': description, 'topics': [],
-            'images': common.ordered_images(content, parts, caption), 'notices': notices}
+            'images': common.ordered_images(content, parts, caption, notices=notices), 'notices': notices}
 
 
 def export_texts(draft: dict) -> dict[str, str]:

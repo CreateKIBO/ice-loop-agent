@@ -74,7 +74,7 @@ export function CompareView({ compare, previews, stale, onRefresh, onAdopt, onCa
         <p>采纳后的图集</p><ImageList images={compare.candidate.images} previews={previews} />
       </>}
     </div>)}
-    {compare.notices.filter(n => n.kind === "image_unavailable").map((n, i) => <p key={i}>{n.message}</p>)}
+    {compare.notices.filter(n => ["image_unavailable", "images_truncated"].includes(n.kind)).map((n, i) => <p key={i}>{n.message}</p>)}
     {stale && <p role="status">平台稿已修改，请重新对照。</p>}
     {error && <p role="alert">{error}</p>}
     <div className="ice-doc-row">
