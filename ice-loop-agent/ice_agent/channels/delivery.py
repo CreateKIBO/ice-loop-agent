@@ -1,6 +1,7 @@
 """交付与作品登记：复制/导出时冻结快照（导出 = 所见），图文包经安全暂存提交；作品由作者登记（user_registered）。"""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import shutil
@@ -29,13 +30,17 @@ class DeliveryMixin:
             raise DocumentError('预览已过期（图片或内容有变化），请刷新预览后再交付')
         return draft, channel, resolved, snap, digest
 
-    def _record(self, draft: dict, snap: dict, digest: str, kind: str, destination: str = '') -> str:
+    def _record(self, draft: dict, snap: dict, digest: str, kind: str, destination: str = '',
+                evidence: dict | None = None) -> str:
         delivery_id = new_id('pdlv')
         with self.store.transaction():
-            self.conn.execute('INSERT INTO platform_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            self.conn.execute('INSERT INTO platform_deliveries (delivery_id,account_id,document_id,draft_id,draft_revision,'
+                              'platform,channel_id,source_version_id,kind,fingerprint,snapshot_json,destination,created_at,'
+                              'package_evidence_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                               (delivery_id, self.account_id, draft['document_id'], draft['draft_id'], draft['revision'],
                                draft['platform'], draft['channel_id'], draft['source_version_id'], kind, digest,
-                               json.dumps(snap, ensure_ascii=False), destination, now_iso()))
+                               json.dumps(snap, ensure_ascii=False), destination, now_iso(),
+                               json.dumps(evidence, ensure_ascii=False) if evidence is not None else None))
         return delivery_id
 
     def delivery_record(self, params: dict) -> dict:
@@ -45,7 +50,7 @@ class DeliveryMixin:
         return {'delivery_id': self._record(draft, snap, digest, 'copy_text'), 'fingerprint': digest, 'document_id': draft['document_id']}
 
     def export_package(self, params: dict) -> dict:
-        from ..export.bundle import _file_sha256, _tree_hashes
+        from ..export.bundle import _file_sha256
         from ..export.staging import checked_destination, owned_staging
         destination = checked_destination(params.get('destination'), DocumentError)
         draft, channel, resolved, snap, digest = self._frozen(params)
@@ -55,6 +60,7 @@ class DeliveryMixin:
         if blocking:
             raise DocumentError('还不能导出：' + '；'.join(i['message'] for i in blocking))
         files = []
+        evidence = {}
         with owned_staging(destination, DocumentError) as staging:
             image_dir = staging / '图片'
             image_dir.mkdir()
@@ -68,29 +74,33 @@ class DeliveryMixin:
                 if box is None:
                     name = f'{position:02d}-{label}{IMAGE_SUFFIX[item["mime"]]}'
                     shutil.copyfile(item['path'], image_dir / name)  # 原图字节，不重压缩
-                    if _file_sha256(image_dir / name) != item['sha256']:
-                        raise DocumentError(f'第 {position} 张图片复制后校验失败')
                     record.update(derived=False)
                 else:
                     name, size = self._crop(item, box, image_dir, f'{position:02d}-{label}')
                     record.update(derived=True, crop_box=list(box), width=size[0], height=size[1])
                 record.update(file='图片/' + name, sha256=_file_sha256(image_dir / name))
+                if not record['derived'] and record['sha256'] != item['sha256']:
+                    raise DocumentError(f'第 {position} 张图片复制后校验失败')
                 files.append(record)
+                evidence[record['file']] = {'sha256': record['sha256'], 'size': (image_dir / name).stat().st_size}
             for name, text in spec.export_texts(draft).items():
-                (staging / name).write_text(text, encoding='utf-8', newline='\n')
+                data = text.encode('utf-8')
+                (staging / name).write_bytes(data)
+                evidence[name] = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
             manifest = {'format': spec.package_version, 'platform': draft['platform'], 'fingerprint': digest,
-                        'rules_version': spec.rules_version, 'exported_at': now_iso(),
+                        'rules_version': snap['rules_version'], 'exported_at': now_iso(),
                         'workspace_account_id': self.account_id,
                         'channel': {'channel_id': channel['channel_id'], 'display_name': channel['display_name'],
                                     'verified': False, 'note': '本地别名：请在创作者后台手动核对当前登录的账号'},
                         'draft': {'draft_id': draft['draft_id'], 'revision': draft['revision']},
                         'source': {'document_id': draft['document_id'], 'version_id': draft['source_version_id'],
                                    'content_hash': draft['source_content_hash']},
-                        'images': files, 'notices': draft['notices'], 'files': _tree_hashes(staging),
+                        'images': files, 'notices': draft['notices'], 'files': {name: item['sha256'] for name, item in evidence.items()},
                         'note': '导出不等于已发表；在创作者后台发表后，请回到应用登记作品链接与时间。'}
-            (staging / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
-                                                   encoding='utf-8', newline='\n')
-        delivery_id = self._record(draft, snap, digest, 'export', str(destination))
+            data = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+            (staging / 'manifest.json').write_bytes(data)
+            evidence['manifest.json'] = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+        delivery_id = self._record(draft, snap, digest, 'export', str(destination), evidence)
         return {'destination': str(destination), 'delivery_id': delivery_id, 'fingerprint': digest, 'document_id': draft['document_id'],
                 'images': len(files), 'derived_images': sum(1 for f in files if f['derived'])}
 
@@ -111,6 +121,18 @@ class DeliveryMixin:
         name = stem + suffix
         (folder / name).write_bytes(buffer.getvalue())
         return name, size
+
+    def verify_package(self, params: dict) -> dict:
+        from .package_verification import verify
+        row = self.conn.execute(
+            "SELECT destination,package_evidence_json FROM platform_deliveries"
+            " WHERE account_id=? AND draft_id=? AND delivery_id=? AND kind='export'",
+            (self.account_id, params.get('draft_id'), params.get('delivery_id'))).fetchone()
+        if not row:
+            raise DocumentError('当前工作区没有这份稿件的图文包交付记录')
+        if row['package_evidence_json'] is None:
+            return {'status': 'no_evidence', 'matched': 0, 'issues': []}
+        return verify(Path(row['destination']), row['package_evidence_json'])
 
     def _deliveries(self, draft_id: str) -> list[dict]:
         rows = self.conn.execute('SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'

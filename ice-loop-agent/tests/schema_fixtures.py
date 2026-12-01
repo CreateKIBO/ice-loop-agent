@@ -1,8 +1,9 @@
 """Explicit synthetic old stores for migration acceptance; never use on user data."""
 def downgrade_to_19(db):
     version=db.execute('PRAGMA user_version').fetchone()[0]
-    if version!=35:
+    if version!=36:
         raise AssertionError('Synthetic schema fixture must be reviewed when latest schema changes')
+    db.execute('DELETE FROM schema_migrations WHERE version=36')
     db.execute('DROP TABLE douyin_handoffs')
     db.execute('DELETE FROM schema_migrations WHERE version=35')
     db.execute('DROP TABLE platform_rule_overrides')

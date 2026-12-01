@@ -13,9 +13,10 @@ async function main() {
       accountStore.set('workspace');
       const row = id => ({delivery_id:id,channel_id:'channel',channel_name:'测试号',kind:'export',
         fingerprint:'fingerprint-'+id,draft_revision:1,created_at:'2026-12-01T00:00Z',images:2});
-      let deliveries=[row('A')]; window.ops=[]; window.calls=[]; window.available=false;
+      let deliveries=[row('A'),{...row('copy'),kind:'copy_text'}]; window.ops=[]; window.calls=[]; window.available=false;
       window.ice={request:async(method,p)=>{
         window.calls.push({method,p});
+        if(method==='channels.verify_package') return window.verification;
         if(method==='channels.h5_history') return {available:window.available,operations:structuredClone(window.ops)};
         if(method==='channels.h5_start') window.ops=[{...p,channel_name:'测试号',op_id:'test-op',status:'waiting'}];
         if(method==='channels.h5_check') window.ops[0].status=window.next;
@@ -48,6 +49,21 @@ async function main() {
     await page.evaluate(()=>window.exportB()); await button('按此交付人工登记').click();
     await page.getByText('绑定交付 A',{exact:true}).waitFor(); await button('确认登记').click();
     assert.equal(await page.evaluate(()=>window.calls.find(c=>c.method==='channels.publication_register').p.delivery_id),'A');
+    // The original package remains independently verifiable after a second export.
+    await page.getByText(/交付记录（3）/).click();
+    const verifyButtons=button('复核本地图文包');
+    assert.equal(await verifyButtons.count(),2);
+    await page.evaluate(()=>window.verification={status:'different',matched:4,issues:[{kind:'missing',path:'图片/01-封面.png'}]});
+    await verifyButtons.nth(1).click();
+    await page.getByText('缺失 · 图片/01-封面.png',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.calls.find(c=>c.method==='channels.verify_package').p.delivery_id),'A');
+    await page.evaluate(()=>window.verification={status:'no_evidence',matched:0,issues:[]});
+    await verifyButtons.first().click();
+    await page.getByText(/这次导出没有保存校验依据/).waitFor();
+    await page.evaluate(()=>window.verification={status:'intact',matched:5,issues:[]});
+    await verifyButtons.nth(1).click();
+    await page.getByText('文件与导出时一致',{exact:true}).waitFor();
+    assert.equal(await page.getByText('缺失 · 图片/01-封面.png',{exact:true}).count(),0);
     await check('published','平台已确认发布');
     assert.equal(await button('核对原操作').count(),0);
     // Reopen previous states, as with persisted operation history after restarting.

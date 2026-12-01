@@ -56,7 +56,7 @@ module.exports = Object.freeze([
   'channels.drafts_list', 'channels.draft_create', 'channels.draft_get', 'channels.draft_save', 'channels.draft_archive',
   'channels.images', 'channels.source_images', 'channels.source_compare', 'channels.source_adopt', 'channels.source_ignore',
   'channels.h5_history', 'channels.h5_start', 'channels.h5_check', 'channels.h5_cancel',
-  'channels.delivery_record', 'channels.export_package', 'channels.publication_register', 'channels.publication_withdraw',
+  'channels.delivery_record', 'channels.export_package', 'channels.verify_package', 'channels.publication_register', 'channels.publication_withdraw',
   // v3.31 平台稿可选 AI 改编：只产出建议，作者逐项采纳
   'channels.adapt_start', 'channels.adapt_list', 'channels.adapt_get', 'channels.adapt_cancel', 'channels.adapt_dismiss', 'channels.adapt_apply',
   // v3.32 平台后台实测：样稿、逐项记录与两平台对照报告

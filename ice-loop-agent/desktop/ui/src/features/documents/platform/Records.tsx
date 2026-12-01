@@ -7,6 +7,7 @@ import { copyPlainText } from "../../../data/clipboard";
 import { docRpc, formatTime } from "../documentsApi";
 import { PLATFORM_INFO, type FieldResult, type FieldTest, type PlatformDraft } from "./api";
 
+import { PackageVerification } from "./PackageVerification";
 import { HandoffPanel } from "./HandoffPanel";
 
 export function Publications({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
@@ -54,7 +55,12 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
     {deliveries.length > 0 && <details className="ice-doc-images"><summary>交付记录（{deliveries.length}）</summary>
       <ol>{deliveries.map(item => <li key={item.delivery_id}>{formatTime(item.created_at)} · {item.kind === "export" ? "导出图文包" : "复制正文"}
         · {item.channel_name} · {item.images} 张图 · 第 {item.draft_revision} 版稿
-        <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span></li>)}</ol>
+        <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span>
+        {item.kind === "export" && <>
+          <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>{item.destination}</div>
+          <PackageVerification draftId={draft.draft_id} deliveryId={item.delivery_id} />
+        </>}
+      </li>)}</ol>
     </details>}
   </section>;
 }

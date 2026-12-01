@@ -298,3 +298,8 @@ def _douyin_handoffs(conn: sqlite3.Connection) -> None:
         )
     """)
     conn.execute("CREATE INDEX idx_handoff_history ON douyin_handoffs(account_id,draft_id)")
+
+
+@migration(36, "平台图文包导出时的文件摘要与字节数")
+def _platform_package_evidence(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE platform_deliveries ADD COLUMN package_evidence_json TEXT")
