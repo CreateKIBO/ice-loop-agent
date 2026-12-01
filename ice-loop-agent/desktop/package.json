@@ -1,6 +1,6 @@
 {
   "name": "ice-loop-studio",
-  "version": "2.0.0-beta.2",
+  "version": "3.0.0-alpha.1",
   "private": true,
   "description": "支持多公众号档案、草稿与视觉资产的内容创作桌面工作台",
   "main": "main.cjs",
@@ -19,7 +19,11 @@
     "smoke": "node tests/desktop-smoke.cjs",
     "release": "node ../build/build-candidate.cjs --installer --verify-desktop",
     "check:tools": "node --check tools.cjs && node --check renderer/workbench.js && node --check renderer/execution.js",
-    "check:bundle": "npm --prefix ui run check:bundle"
+    "check:bundle": "npm --prefix ui run check:bundle",
+    "test:layout": "node tests/layout-browser.cjs",
+    "test:wechat-ui": "node tests/wechat-browser.cjs",
+    "test:documents": "node tests/documents-browser.cjs",
+    "test:a11y": "node --test tests/ui-a11y.test.cjs"
   },
   "devDependencies": {
     "@shoelace-style/shoelace": "2.20.1",
@@ -27,6 +31,7 @@
     "electron-builder": "26.0.12",
     "esbuild": "0.25.12",
     "lucide": "0.468.0",
-    "motion": "14.0.0"
+    "motion": "14.0.0",
+    "playwright": "1.65.1"
   }
 }

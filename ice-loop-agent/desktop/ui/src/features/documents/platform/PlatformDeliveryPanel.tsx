@@ -1,0 +1,115 @@
+// v3.29/v3.30 平台稿（小红书图文笔记、抖音图集）：从母稿冻结版本派生，独立改标题/正文或作品描述/话题、
+// 封面、图片顺序、裁切与逐图说明；预览后复制文案、导出编号图片包、打开该账号自己的创作者会话人工发表，再登记作品链接。
+// 账号目前只是本地别名：界面始终提示作者在后台手动核对登录的账号。
+import * as React from "react";
+
+import { Button, Input, Spinner } from "../../../components/ui";
+import { ErrorNote } from "../../../components/ErrorNote";
+import { toast } from "../../../components/toast";
+import { accountStore } from "../../../data/client";
+import { docRpc, formatTime } from "../documentsApi";
+import { PLATFORM_INFO, type Platform, type ChannelAccount, type DraftSummary, type PlatformDraft } from "./api";
+import { shortId, useAlive } from "./shared";
+import { DraftEditor } from "./DraftEditor";
+import "../../../styles/platform.css";
+
+type Props = { platform: Platform; documentId: string; revision: () => number; flush: () => Promise<void> };
+export function PlatformDeliveryPanel({ platform, documentId, revision, flush }: Props) {
+  const info = PLATFORM_INFO[platform];
+  const alive = useAlive();
+  const owner = React.useRef(accountStore.get());
+  const here = React.useCallback(() => alive.current && accountStore.get() === owner.current, [alive]);
+  const [accounts, setAccounts] = React.useState<ChannelAccount[] | null>(null);
+  const [channelId, setChannelId] = React.useState<string>("");
+  const [allDrafts, setAllDrafts] = React.useState<DraftSummary[]>([]);
+  const drafts = React.useMemo(() => allDrafts.filter(d => d.platform === platform), [allDrafts, platform]);
+  const others = React.useMemo(() => allDrafts.filter(d => d.platform !== platform), [allDrafts, platform]);
+  const [origin, setOrigin] = React.useState("");
+  const [draftId, setDraftId] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [alias, setAlias] = React.useState<string | null>(null);
+
+  const load = React.useCallback(async () => {
+    setError(null);
+    try {
+      const [list, rows] = await Promise.all([
+        docRpc<ChannelAccount[]>("channels.accounts_list", { platform }),
+        docRpc<DraftSummary[]>("channels.drafts_list", { document_id: documentId })]);
+      if (!here()) return;
+      const mine = rows.filter(r => r.platform === platform);
+      setAccounts(list); setAllDrafts(rows);
+      setChannelId(current => list.some(a => a.channel_id === current) ? current : list[0]?.channel_id ?? "");
+      setDraftId(current => current && mine.some(r => r.draft_id === current) ? current : mine[0]?.draft_id ?? null);
+    } catch (problem) { if (here()) setError(problem); }
+  }, [documentId, here, platform]);
+  React.useEffect(() => { void load(); }, [load]);
+
+  const addAlias = async () => {
+    const name = (alias ?? "").trim();
+    if (!name) return;
+    setBusy("alias");
+    try {
+      const created = await docRpc<ChannelAccount>("channels.account_save", { platform, display_name: name });
+      if (!here()) return;
+      setAlias(null); setChannelId(created.channel_id); await load();
+      toast.success({ title: `已添加账号别名「${created.display_name}」`, detail: "别名只在本机区分账号；发表前请在创作者后台核对实际登录的账号。" });
+    } catch (problem) { toast.error({ title: "没有添加账号", detail: (problem as Error).message }); }
+    finally { if (alive.current) setBusy(null); }
+  };
+  const create = async () => {
+    if (!channelId) return;
+    setBusy("create");
+    try {
+      await flush();
+      const draft = await docRpc<PlatformDraft>("channels.draft_create", { document_id: documentId, channel_id: channelId,
+        platform, base_revision: revision(), ...(origin ? { from_draft_id: origin } : {}) });
+      if (!here()) return;
+      await load(); setDraftId(draft.draft_id);
+      setOrigin("");
+      toast.success({ title: `已生成${info.label}稿`, detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。可以独立改标题、换封面、调图片顺序。` });
+    } catch (problem) { if (here()) toast.error({ title: `没有生成${info.label}稿`, detail: (problem as Error).message }); }
+    finally { if (alive.current) setBusy(null); }
+  };
+
+  if (error != null) return <ErrorNote error={error} onRetry={() => void load()} retryLabel="重新载入" />;
+  if (!accounts) return <div className="ice-doc-center"><Spinner /></div>;
+  const channel = accounts.find(a => a.channel_id === channelId);
+  const sameName = (a: ChannelAccount) => accounts.filter(b => b.display_name === a.display_name).length > 1;
+  return (
+    <div className="ice-doc-form ice-platform">
+      <section className="ice-platform-accounts" aria-label={`${info.label}账号`}>
+        <div className="ice-doc-row">
+          <label className="ice-platform-grow">投稿账号
+            <select value={channelId} onChange={event => setChannelId(event.target.value)} aria-label={`${info.label}账号`} disabled={!accounts.length}>
+              {!accounts.length && <option value="">还没有账号别名</option>}
+              {accounts.map(a => <option key={a.channel_id} value={a.channel_id}>{a.display_name}{sameName(a) ? ` · ${shortId(a.channel_id)}` : ""}</option>)}
+            </select></label>
+          {alias === null && <Button size="sm" variant="ghost" onClick={() => setAlias("")}>添加别名</Button>}
+        </div>
+        {alias !== null && <form className="ice-doc-row" onSubmit={event => { event.preventDefault(); void addAlias(); }}>
+          <Input autoFocus value={alias} maxLength={30} placeholder={info.aliasPlaceholder} aria-label="账号别名" onChange={event => setAlias(event.target.value)} />
+          <Button size="sm" variant="primary" type="submit" loading={busy === "alias"} disabled={!alias.trim()}>添加</Button>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setAlias(null)}>取消</Button>
+        </form>}
+        <p className="ice-doc-muted">账号别名只保存在当前公众号工作区，用来区分你的多个{info.label}号，每个别名在内嵌网页里各自登录；应用不核验平台账号。</p>
+      </section>
+      <div className="ice-doc-row">
+        <Button size="sm" variant={drafts.length ? "secondary" : "primary"} loading={busy === "create"} disabled={!channel}
+                title={channel ? "" : "请先添加一个账号别名"} onClick={() => void create()}>{origin ? `以所选稿为起点生成${info.label}稿` : `从当前文章生成${info.label}稿`}</Button>
+        {others.length > 0 && <select value={origin} onChange={event => setOrigin(event.target.value)} aria-label="生成起点">
+          <option value="">起点：当前文章</option>
+          {others.map(d => <option key={d.draft_id} value={d.draft_id}>起点：{PLATFORM_INFO[d.platform]?.label ?? d.platform}稿「{d.title || "无标题"}」</option>)}
+        </select>}
+        {drafts.length > 1 && <select value={draftId ?? ""} onChange={event => setDraftId(event.target.value)} aria-label="选择平台稿">
+          {drafts.map(d => <option key={d.draft_id} value={d.draft_id}>{(d.title || "无标题")} · {d.channel_name} · {formatTime(d.updated_at)}
+            {d.publications ? " · 作者已登记" : d.deliveries ? " · 已交付" : ""}</option>)}
+        </select>}
+      </div>
+      {!drafts.length && <p className="ice-doc-muted">{info.intro}</p>}
+      {origin && <p className="ice-doc-muted">以另一平台稿为起点：沿用它的来源版本，复制标题、话题、图片顺序与说明，{info.bodyLabel}按{info.label}重新生成。</p>}
+      {draftId && <DraftEditor key={draftId} draftId={draftId} revision={revision} flush={flush}
+                               here={here} onChanged={() => void load()} />}
+    </div>
+  );
+}

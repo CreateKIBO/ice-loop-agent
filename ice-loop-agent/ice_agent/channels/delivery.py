@@ -1,0 +1,171 @@
+"""交付与作品登记：复制/导出时冻结快照（导出 = 所见），图文包经安全暂存提交；作品由作者登记（user_registered）。"""
+from __future__ import annotations
+
+import io
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+from ..documents.schema import DocumentError
+from ..domain.types import new_id, now_iso
+from . import common, platforms
+from .common import IMAGE_SUFFIX, safe_file_name
+
+class DeliveryMixin:
+
+    # ============================================================ 交付
+    def _frozen(self, params: dict) -> tuple[dict, dict, list[dict], dict, str]:
+        """按预览时的修订号与指纹重建快照；不一致就拒绝（导出 = 所见）。"""
+        draft = self._row(params.get('draft_id'))
+        if params.get('revision') != draft['revision']:
+            raise DocumentError('平台稿已更新，请等待保存完成并刷新预览后再交付')
+        channel = self._channel(draft['channel_id'])
+        resolved = self._resolve(draft['images'])
+        snap = common.snapshot(draft, channel, resolved, platforms.get(draft['platform']),
+                               self.rules_for(draft['platform'], draft['channel_id']))
+        digest = common.fingerprint(snap)
+        if params.get('fingerprint') != digest:
+            raise DocumentError('预览已过期（图片或内容有变化），请刷新预览后再交付')
+        return draft, channel, resolved, snap, digest
+
+    def _record(self, draft: dict, snap: dict, digest: str, kind: str, destination: str = '') -> str:
+        delivery_id = new_id('pdlv')
+        with self.store.transaction():
+            self.conn.execute('INSERT INTO platform_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                              (delivery_id, self.account_id, draft['document_id'], draft['draft_id'], draft['revision'],
+                               draft['platform'], draft['channel_id'], draft['source_version_id'], kind, digest,
+                               json.dumps(snap, ensure_ascii=False), destination, now_iso()))
+        return delivery_id
+
+    def delivery_record(self, params: dict) -> dict:
+        if params.get('kind') != 'copy_text':
+            raise DocumentError('交付记录类型无效')
+        draft, _channel, _resolved, snap, digest = self._frozen(params)
+        return {'delivery_id': self._record(draft, snap, digest, 'copy_text'), 'fingerprint': digest, 'document_id': draft['document_id']}
+
+    def export_package(self, params: dict) -> dict:
+        from ..export.bundle import _file_sha256, _tree_hashes
+        from ..export.staging import checked_destination, owned_staging
+        destination = checked_destination(params.get('destination'), DocumentError)
+        draft, channel, resolved, snap, digest = self._frozen(params)
+        spec = platforms.get(draft['platform'])
+        blocking = [i for i in common.check(draft, resolved, spec, self.rules_for(draft['platform'], draft['channel_id']))
+                    if i['severity'] == 'error']
+        if blocking:
+            raise DocumentError('还不能导出：' + '；'.join(i['message'] for i in blocking))
+        files = []
+        with owned_staging(destination, DocumentError) as staging:
+            image_dir = staging / '图片'
+            image_dir.mkdir()
+            for position, (image, item) in enumerate(zip(draft['images'], resolved), start=1):
+                label = '封面' if position == 1 else safe_file_name(image['caption'] or '图片')
+                record = {'position': position, 'resource_id': image['resource_id'], 'aspect': image['aspect'],
+                          'source_sha256': item['sha256'], 'source_mime': item['mime'], 'cover': position == 1}
+                if _file_sha256(item['path']) != item['sha256']:
+                    raise DocumentError(f'第 {position} 张图片在导出期间发生变化，请重新导出')
+                box = common.crop_box(item['width'], item['height'], image['aspect'])
+                if box is None:
+                    name = f'{position:02d}-{label}{IMAGE_SUFFIX[item["mime"]]}'
+                    shutil.copyfile(item['path'], image_dir / name)  # 原图字节，不重压缩
+                    if _file_sha256(image_dir / name) != item['sha256']:
+                        raise DocumentError(f'第 {position} 张图片复制后校验失败')
+                    record.update(derived=False)
+                else:
+                    name, size = self._crop(item, box, image_dir, f'{position:02d}-{label}')
+                    record.update(derived=True, crop_box=list(box), width=size[0], height=size[1])
+                record.update(file='图片/' + name, sha256=_file_sha256(image_dir / name))
+                files.append(record)
+            for name, text in spec.export_texts(draft).items():
+                (staging / name).write_text(text, encoding='utf-8', newline='\n')
+            manifest = {'format': spec.package_version, 'platform': draft['platform'], 'fingerprint': digest,
+                        'rules_version': spec.rules_version, 'exported_at': now_iso(),
+                        'workspace_account_id': self.account_id,
+                        'channel': {'channel_id': channel['channel_id'], 'display_name': channel['display_name'],
+                                    'verified': False, 'note': '本地别名：请在创作者后台手动核对当前登录的账号'},
+                        'draft': {'draft_id': draft['draft_id'], 'revision': draft['revision']},
+                        'source': {'document_id': draft['document_id'], 'version_id': draft['source_version_id'],
+                                   'content_hash': draft['source_content_hash']},
+                        'images': files, 'notices': draft['notices'], 'files': _tree_hashes(staging),
+                        'note': '导出不等于已发表；在创作者后台发表后，请回到应用登记作品链接与时间。'}
+            (staging / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n',
+                                                   encoding='utf-8', newline='\n')
+        delivery_id = self._record(draft, snap, digest, 'export', str(destination))
+        return {'destination': str(destination), 'delivery_id': delivery_id, 'fingerprint': digest, 'document_id': draft['document_id'],
+                'images': len(files), 'derived_images': sum(1 for f in files if f['derived'])}
+
+    @staticmethod
+    def _crop(item: dict, box: tuple, folder: Path, stem: str) -> tuple[str, tuple[int, int]]:
+        """裁切输出派生文件；原图保持不变。PNG 保持 PNG，其余输出高质量 JPEG。"""
+        from PIL import Image
+        with Image.open(item['path']) as source:
+            cropped = source.crop(box)
+            buffer = io.BytesIO()
+            if item['mime'] == 'image/png':
+                cropped.save(buffer, 'PNG', optimize=True)
+                suffix = '.png'
+            else:
+                cropped.convert('RGB').save(buffer, 'JPEG', quality=92)
+                suffix = '.jpg'
+            size = cropped.size
+        name = stem + suffix
+        (folder / name).write_bytes(buffer.getvalue())
+        return name, size
+
+    def _deliveries(self, draft_id: str) -> list[dict]:
+        rows = self.conn.execute('SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'
+                                 ' channel_id, snapshot_json FROM platform_deliveries WHERE account_id=? AND draft_id=?'
+                                 ' ORDER BY created_at DESC, rowid DESC LIMIT 30', (self.account_id, draft_id)).fetchall()
+        out = []
+        for row in rows:
+            value = {k: row[k] for k in row.keys() if k != 'snapshot_json'}
+            snap = json.loads(row['snapshot_json'])
+            value.update(channel_name=snap.get('channel_name', ''), title=snap.get('title', ''), images=len(snap.get('images') or []))
+            out.append(value)
+        return out
+
+    # ============================================================ 作品登记
+    def _publications(self, draft_id: str) -> list[dict]:
+        rows = self.conn.execute('SELECT * FROM platform_publications WHERE account_id=? AND draft_id=?'
+                                 ' ORDER BY published_at DESC, rowid DESC', (self.account_id, draft_id)).fetchall()
+        return [{k: r[k] for k in r.keys() if k != 'account_id'} for r in rows]
+
+    def publication_register(self, params: dict) -> dict:
+        draft = self._row(params.get('draft_id'))
+        delivered = self.conn.execute('SELECT delivery_id FROM platform_deliveries WHERE account_id=? AND draft_id=?'
+                                      ' ORDER BY created_at DESC, rowid DESC', (self.account_id, draft['draft_id'])).fetchall()
+        if not delivered:
+            raise DocumentError('这份平台稿还没有复制或导出过，请先交付再登记作品')
+        delivery_id = params.get('delivery_id') or delivered[0]['delivery_id']
+        if delivery_id not in {r['delivery_id'] for r in delivered}:
+            raise DocumentError('交付记录与平台稿不一致')
+        url = params.get('url', '')
+        if not isinstance(url, str) or len(url) > 2000 or (url.strip() and not url.strip().startswith(('https://', 'http://'))):
+            raise DocumentError('作品链接需为 http(s) 地址，可留空')
+        published_at = params.get('published_at') or now_iso()
+        try:
+            datetime.fromisoformat(str(published_at))
+        except ValueError:
+            raise DocumentError('发表时间格式无效') from None
+        note = params.get('note', '')
+        if not isinstance(note, str) or len(note) > 500:
+            raise DocumentError('备注最多 500 字')
+        delivery = self.conn.execute('SELECT channel_id FROM platform_deliveries WHERE delivery_id=?', (delivery_id,)).fetchone()
+        record_id = new_id('ppub')
+        with self.store.transaction():
+            self.conn.execute('INSERT INTO platform_publications VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                              (record_id, self.account_id, draft['document_id'], draft['draft_id'], delivery_id,
+                               draft['platform'], delivery['channel_id'], url.strip(), str(published_at), note.strip(),
+                               'user_registered', 'active', now_iso()))
+        return next(r for r in self._publications(draft['draft_id']) if r['record_id'] == record_id)
+
+    def publication_withdraw(self, params: dict) -> dict:
+        record_id = params.get('record_id')
+        row = self.conn.execute('SELECT draft_id FROM platform_publications WHERE record_id=? AND account_id=?',
+                                (record_id, self.account_id)).fetchone() if isinstance(record_id, str) else None
+        if not row:
+            raise DocumentError('作品登记不存在')
+        with self.store.transaction():
+            self.conn.execute("UPDATE platform_publications SET state='withdrawn' WHERE record_id=? AND account_id=?",
+                              (record_id, self.account_id))
+        return next(r for r in self._publications(row['draft_id']) if r['record_id'] == record_id)

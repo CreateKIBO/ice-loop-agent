@@ -1,0 +1,149 @@
+/* v3.29 多平台图文（小红书图文笔记）：投稿目标切换、平台稿编辑、图片顺序与笔记预览。 */
+.ice-delivery-targets { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--ice-radius-md); background: var(--ice-surface-muted);
+  border: 1px solid var(--ice-border); margin-bottom: var(--ice-space-3); }
+.ice-delivery-targets button { border: 0; background: transparent; font: inherit; padding: 4px 12px; border-radius: var(--ice-radius-sm);
+  color: var(--ice-text-secondary); cursor: pointer; }
+.ice-delivery-targets button { position: relative; }
+.ice-delivery-targets button[aria-checked="true"] { color: var(--ice-text); font-weight: 600; }
+/* 选中底块：由 motion layoutId 在选项间滑动（只动 transform）；减弱动效时直接到位 */
+.ice-delivery-targets__pill { position: absolute; inset: 0; border-radius: var(--ice-radius-sm); background: var(--ice-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.ice-delivery-targets__label { position: relative; }
+.ice-delivery-targets button:focus-visible { outline: 2px solid var(--ice-signal-blue); outline-offset: 1px; }
+
+.ice-platform { gap: var(--ice-space-3); }
+.ice-platform-grow { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.ice-platform select { max-width: 100%; }
+.ice-platform-accounts { display: grid; gap: var(--ice-space-2); padding-bottom: var(--ice-space-3); border-bottom: 1px solid var(--ice-border-subtle, var(--ice-border)); }
+.ice-platform-status { flex-wrap: wrap; }
+.ice-platform-banner { display: grid; gap: var(--ice-space-2); }
+.ice-platform-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--ice-space-2); }
+.ice-platform-counter { font-variant-numeric: tabular-nums; }
+.ice-platform-counter.is-over { color: var(--ice-warning); font-weight: 600; }
+.ice-platform-body { width: 100%; box-sizing: border-box; resize: vertical; min-height: 160px; font: inherit; line-height: 1.6;
+  padding: var(--ice-space-2); border: 1px solid var(--ice-border); border-radius: var(--ice-radius-md); background: var(--ice-surface); color: var(--ice-text); }
+.ice-platform-topics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ice-platform-topics > input { flex: 1; min-width: 120px; }
+.ice-platform-topic { color: #2a5bd7; display: inline-flex; gap: 2px; align-items: center; }
+.ice-platform-images { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ice-space-2); }
+.ice-platform-images li { display: flex; gap: var(--ice-space-2); align-items: flex-start; padding: 6px; border-radius: var(--ice-radius-md);
+  background: var(--ice-surface-muted); }
+.ice-platform-images li.is-broken { outline: 1px solid var(--ice-danger); background: var(--ice-danger-bg); }
+.ice-platform-image-meta { display: grid; gap: 4px; min-width: 0; flex: 1; font-size: var(--ice-font-size-md); }
+.ice-platform-image-meta .ice-doc-row { flex-wrap: wrap; gap: 8px; }
+.ice-platform-error { color: var(--ice-danger); }
+.ice-platform-thumb { width: 64px; flex: none; aspect-ratio: 1 / 1; border-radius: 6px; overflow: hidden; background: var(--ice-surface-sunken);
+  display: inline-flex; align-items: center; justify-content: center; }
+.ice-platform-thumb img { width: 100%; height: 100%; display: block; }
+.ice-platform-picker-wrap { display: grid; gap: var(--ice-space-2); padding: var(--ice-space-2); border: 1px dashed var(--ice-border); border-radius: var(--ice-radius-md); }
+.ice-platform-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.ice-platform-picker button { border: 1px solid transparent; background: transparent; padding: 2px; border-radius: 6px; cursor: pointer; display: grid; gap: 2px;
+  font-size: 12px; color: var(--ice-text-secondary); text-align: center; }
+.ice-platform-picker button:hover, .ice-platform-picker button:focus-visible { border-color: var(--ice-signal-blue); outline: none; }
+.ice-platform-picker button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ice-platform-picker .ice-platform-thumb { width: 100%; }
+
+.ice-platform-phone { width: 340px; max-width: 100%; margin: 0 auto; border: 1px solid var(--ice-border); border-radius: 18px; overflow: hidden;
+  background: #fff; color: #333; box-shadow: var(--ice-island-shadow); box-sizing: border-box; }
+.ice-platform-phone__head { padding: 10px 14px; font-size: 13px; font-weight: 600; color: #333; }
+.ice-platform-phone__media { position: relative; width: 100%; background: #f2f2f2; display: flex; align-items: center; justify-content: center; }
+.ice-platform-phone__media img { width: 100%; height: 100%; display: block; }
+.ice-platform-phone__count { position: absolute; right: 10px; top: 10px; background: rgba(0, 0, 0, .45); color: #fff; font-size: 12px; padding: 1px 8px; border-radius: 10px; }
+.ice-platform-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 50%; border: 0;
+  background: rgba(255, 255, 255, .85); color: #333; font-size: 18px; line-height: 1; cursor: pointer; }
+.ice-platform-nav:disabled { opacity: .3; cursor: default; }
+.ice-platform-nav.is-prev { left: 8px; }
+.ice-platform-nav.is-next { right: 8px; }
+.ice-platform-phone__title { padding: 12px 14px 4px; font-size: 16px; font-weight: 700; line-height: 1.4; color: #1a1a1a; }
+.ice-platform-phone__body { padding: 4px 14px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow-y: auto; }
+.ice-platform-phone__topics { padding: 4px 14px 10px; font-size: 14px; color: #2a5bd7; word-break: break-word; }
+.ice-platform-phone > .ice-doc-muted { padding: 0 14px 12px; margin: 0; }
+.ice-platform-compare { display: grid; gap: var(--ice-space-2); padding: var(--ice-space-3); border-radius: var(--ice-radius-md); background: var(--ice-info-bg); }
+.ice-doc-form label.ice-platform-compare__row { display: flex; gap: var(--ice-space-2); align-items: flex-start; color: var(--ice-text); }
+.ice-platform-compare__row input[type="checkbox"] { margin-top: 3px; flex: none; }
+.ice-platform-excerpt { white-space: pre-wrap; }
+.ice-platform-mini { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ice-platform-mini .ice-platform-thumb { width: 40px; }
+.ice-doc-chip.is-platform { background: #fdecee; color: #c2183a; }
+.ice-delivery-targets button { transition: color var(--ice-motion-fast) var(--ice-motion-ease); }
+/* v3.30 抖音图集：逐图说明 */
+.ice-platform-image-meta > .ice-input, .ice-platform-image-meta > input { width: 100%; }
+.ice-platform-phone__caption { position: absolute; left: 10px; right: 10px; bottom: 10px; background: rgba(0, 0, 0, .5); color: #fff;
+  font-size: 13px; line-height: 1.4; padding: 4px 8px; border-radius: 6px; }
+.ice-delivery-targets + .ice-platform, .ice-platform .ice-doc-row select[aria-label="生成起点"] { max-width: 100%; }
+/* v3.31 平台稿 AI 改编建议 */
+.ice-platform-section { border: 1px solid var(--ice-border); border-radius: var(--ice-radius-md); padding: var(--ice-space-2) var(--ice-space-3); display: grid; gap: var(--ice-space-2); }
+.ice-platform-section > summary { cursor: pointer; font-weight: 600; }
+.ice-platform-adapt__fields { flex-wrap: wrap; gap: var(--ice-space-3); }
+.ice-doc-form label.ice-platform-check { display: inline-flex; align-items: center; gap: 4px; color: var(--ice-text); }
+/* v3.32 后台实测记录 */
+.ice-platform-field__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ice-space-2); }
+.ice-platform-field__table { width: 100%; }
+.ice-platform-field__table select { max-width: 100%; }
+/* 实测项是要回答的问题：完整换行显示，不截断；说明输入框占满整行 */
+.ice-platform-field__table th[scope="row"] { width: 50%; white-space: normal; }
+.ice-platform-field__table th[scope="row"] span { white-space: normal; overflow: visible; text-overflow: clip; display: block; max-width: none; }
+.ice-platform-field__table .ice-compat__note input { width: 100%; box-sizing: border-box; }
+/* v3.33 原文段落、转换选择、图卡与拆篇 */
+.ice-platform-paragraphs { margin: 0; padding: 0 0 0 1.4em; max-height: 280px; overflow-y: auto; display: grid; gap: 6px; font-size: var(--ice-font-size-md); }
+.ice-platform-paragraphs li { display: grid; gap: 2px; }
+.ice-platform-paragraphs .is-heading { font-weight: 600; }
+.ice-platform-notice-actions { gap: var(--ice-space-2); margin-top: 2px; }
+.ice-platform-card { display: grid; gap: var(--ice-space-2); padding: var(--ice-space-3); border: 1px solid var(--ice-border); border-radius: var(--ice-radius-md); background: var(--ice-surface-muted); }
+.ice-platform-card__canvas { width: 100%; max-width: 280px; height: auto; justify-self: center; border-radius: 8px; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+.ice-platform-swatch { width: 32px; height: 32px; border-radius: 8px; border: 2px solid transparent; font-weight: 700; cursor: pointer; }
+.ice-platform-swatch:focus-visible { outline: 2px solid var(--ice-signal-blue); outline-offset: 1px; }
+.ice-platform-split { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; }
+.ice-platform-split li { display: grid; }
+
+/* ============================================================ v3.34 交互打磨
+   人格：产品工具（Corporate）。时长沿用 tokens：--ice-motion-fast 130ms / --ice-motion-panel 220ms，减弱动效时为 0。
+   只动 transform 与 opacity（颜色渐变除外）；高频操作（输入、自动保存）不做位移动画。 */
+
+/* 分区小标题：把长面板分成“内容 / 检查 / 预览与交付 / 登记与实测” */
+.ice-platform-group { margin: var(--ice-space-3) 0 0; padding-top: var(--ice-space-3); border-top: 1px solid var(--ice-border-subtle, var(--ice-border));
+  font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--ice-text-secondary); }
+
+/* 保存状态：圆点只变颜色 */
+.ice-platform-save { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ice-text-secondary); }
+.ice-platform-save > span { width: 6px; height: 6px; border-radius: 50%; background: var(--ice-success);
+  transition: background-color var(--ice-motion-fast) var(--ice-motion-ease); }
+.ice-platform-save.is-dirty > span { background: var(--ice-warning); }
+.ice-platform-save.is-saving > span { background: var(--ice-signal-blue); animation: ice-platform-pulse 1s var(--ice-motion-ease) infinite alternate; }
+@keyframes ice-platform-pulse { to { opacity: .35; } }
+
+/* 交付操作条：长面板里始终可达（粘在侧栏底部） */
+.ice-platform-actions { position: sticky; bottom: calc(-1 * var(--ice-space-4)); z-index: 2; margin: 0 calc(-1 * var(--ice-space-4));
+  padding: var(--ice-space-2) var(--ice-space-4); background: var(--ice-surface); border-top: 1px solid var(--ice-border-subtle, var(--ice-border));
+  flex-wrap: wrap; gap: var(--ice-space-2); }
+
+/* 折叠区：统一外观，箭头旋转表明展开状态 */
+.ice-platform-section > summary { list-style: none; display: flex; align-items: center; gap: 6px; border-radius: var(--ice-radius-sm); }
+.ice-platform-section > summary::-webkit-details-marker { display: none; }
+.ice-platform-section > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform var(--ice-motion-fast) var(--ice-motion-ease); flex: none; }
+.ice-platform-section[open] > summary::before { transform: rotate(45deg); }
+.ice-platform-section > summary:focus-visible { outline: 2px solid var(--ice-signal-blue); outline-offset: 2px; }
+
+/* 新出现的区块（对照、图卡、分页方案、改编对照）：轻微上浮淡入；离开不做动画 */
+.ice-platform-compare, .ice-platform-card, .ice-platform-paragraphs { animation: ice-platform-reveal var(--ice-motion-panel) var(--ice-motion-ease); }
+@keyframes ice-platform-reveal { from { opacity: 0; transform: translateY(4px); } }
+
+/* 图片行：悬停只在精确指针设备上提示可操作 */
+.ice-platform-images li { transition: background-color var(--ice-motion-fast) var(--ice-motion-ease); }
+@media (hover: hover) and (pointer: fine) { .ice-platform-images li:hover { background: var(--ice-surface-sunken); } }
+
+/* 轮播：换图淡入；获得焦点时可用方向键 */
+.ice-platform-phone__img { animation: ice-platform-fade var(--ice-motion-fast) var(--ice-motion-ease); }
+@keyframes ice-platform-fade { from { opacity: .4; } }
+.ice-platform-phone__media:focus-visible { outline: 2px solid var(--ice-signal-blue); outline-offset: -2px; }
+.ice-platform-nav { transition: opacity var(--ice-motion-fast) var(--ice-motion-ease), transform var(--ice-motion-fast) var(--ice-motion-ease); }
+.ice-platform-nav:active:not(:disabled) { transform: translateY(-50%) scale(.94); }
+
+/* 减弱动效：tokens 已归零；这里再关掉无限脉冲与关键帧 */
+@media (prefers-reduced-motion: reduce) {
+  .ice-platform-save.is-saving > span, .ice-platform-compare, .ice-platform-card, .ice-platform-paragraphs, .ice-platform-phone__img { animation: none; }
+}
+[data-reduce-motion="true"] .ice-platform-save.is-saving > span, [data-reduce-motion="true"] .ice-platform-compare,
+[data-reduce-motion="true"] .ice-platform-card, [data-reduce-motion="true"] .ice-platform-paragraphs,
+[data-reduce-motion="true"] .ice-platform-phone__img { animation: none; }

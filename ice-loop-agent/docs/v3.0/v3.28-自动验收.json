@@ -1,0 +1,117 @@
+{
+  "version": "v3.28",
+  "date": "2026-11-15",
+  "baseCommit": "bd1630f",
+  "platform": "Linux-6.12.94+-x86_64-with-glibc2.41",
+  "python": {
+    "state": "finished",
+    "tests": 1024,
+    "unique_collected": 1024,
+    "failures": 0,
+    "errors": 5,
+    "skipped": 3,
+    "success": false,
+    "elapsed_seconds": 218.227,
+    "source_changes": [],
+    "network": "loopback fixtures only; external connections blocked",
+    "runtime": "/tmp/ice-v328-ngPOyb/ice-loop-agent/.test-tmp/release-full/6a488903a9b2",
+    "runtime_dependencies": {
+      "Pillow": "12.3.0",
+      "pydantic": "2.14.2",
+      "markdown-it-py": "4.2.0",
+      "mdurl": "0.1.2",
+      "httpx": "0.28.1",
+      "httpcore": "1.0.9",
+      "anyio": "4.15.1",
+      "certifi": "2026.10.23"
+    },
+    "passed": 1016,
+    "unresolvedTests": [
+      "tests.test_publication_settings.TestPublicationSettings.test_library_is_read_only_and_may_be_on_system_drive_but_output_cannot",
+      "tests.test_review_small_fixes.TestOwnedExport.test_c_drive_destination_rejected_before_write",
+      "tests.test_startup_recovery.TestStartupRecovery.test_protocol_is_utf8_even_when_the_console_encoding_is_gbk",
+      "tests.test_startup_recovery.TestStartupRecovery.test_real_engine_entry_can_preview_and_restore_without_service_start",
+      "tests.test_workbench.TestWorkbench.test_cover_exact_text_preserves_logo_pixels"
+    ],
+    "baselineUnresolvedTests": [
+      "tests.test_publication_settings.TestPublicationSettings.test_library_is_read_only_and_may_be_on_system_drive_but_output_cannot",
+      "tests.test_review_small_fixes.TestOwnedExport.test_c_drive_destination_rejected_before_write",
+      "tests.test_startup_recovery.TestStartupRecovery.test_protocol_is_utf8_even_when_the_console_encoding_is_gbk",
+      "tests.test_startup_recovery.TestStartupRecovery.test_real_engine_entry_can_preview_and_restore_without_service_start",
+      "tests.test_workbench.TestWorkbench.test_cover_exact_text_preserves_logo_pixels",
+      "tests.test_runner.TestRunner.test_owned_child_tree_terminated_after_success_and_timeout"
+    ],
+    "baselineOnlyUnstable": [
+      "tests.test_runner.TestRunner.test_owned_child_tree_terminated_after_success_and_timeout"
+    ]
+  },
+  "focusedPython": {
+    "tests": 37,
+    "passed": 37
+  },
+  "browserTestsInActualRepo": {
+    "layout-browser": {
+      "checks": {
+        "home_tools_collapsed": true,
+        "home_draft_chip": true,
+        "side_no_overflow": true,
+        "image_group_style": true,
+        "image_group_two_and_three_columns": true,
+        "narrow_home": true,
+        "small_home_and_side": true,
+        "narrow_column_in_wide_window": true
+      },
+      "scope": "Real UI / offline memory RPC; no Electron, editor, WeChat API or personal data",
+      "artifacts": "/workspace/repos/ice-loop-agent-20261031-1352/ice-loop-agent/.test-tmp/layout-browser/run-iPvSSh"
+    },
+    "wechat-browser": {
+      "checks": {
+        "cover_crop": true,
+        "group_dialog": true,
+        "panel_groups": true,
+        "narrow_no_overflow": true,
+        "unknown_result_refreshes_status": true,
+        "unknown_result_requires_confirmation": true,
+        "unverified_readback_is_not_reported_as_remote_edit": true
+      },
+      "scope": "Real UI / offline memory RPC; no Electron, WeChat API or personal data",
+      "artifacts": "/workspace/repos/ice-loop-agent-20261031-1352/ice-loop-agent/.test-tmp/wechat-browser/run-dR6cFV"
+    },
+    "documents-browser": {
+      "checks": {
+        "strict_mode_save_settles": true,
+        "back_flushes_debounce": true,
+        "failed_save_blocks_back": true,
+        "delivery_preview_bounded": true,
+        "stale_crash_cache_visible": true,
+        "inflight_edits_drained_before_back": true,
+        "conflict_blocks_delivery": true,
+        "image_style_and_caption_survive_reopen": true,
+        "latest_version_can_restore_working_edits": true,
+        "original_import_visible_as_text": true,
+        "narrow_controls_reachable": true,
+        "legacy_view_preserves_history_without_editor_actions": true,
+        "title_ime_confirmation_keeps_focus": true,
+        "proposal_format_change_stales_without_waiting_for_save": true,
+        "image_batch_inserts_in_order_for_origin_account": true,
+        "image_read_cancelled_on_account_switch": true,
+        "image_batch_stops_after_leaving_document": true,
+        "export_dir_choice_cancelled_on_account_switch": true,
+        "export_result_after_leaving_stays_with_owner": true,
+        "wechat_sync_needs_config_then_handles_conflict": true
+      },
+      "scope": "Real UI / memory RPC, no native IPC, models or personal data",
+      "artifacts": "/workspace/repos/ice-loop-agent-20261031-1352/ice-loop-agent/.test-tmp/documents-browser/run-ScoXlw"
+    }
+  },
+  "a11y": "passed",
+  "typecheck": "passed",
+  "viteProductionBuild": "passed",
+  "bundleReport": "passed",
+  "playwright": "1.65.1",
+  "realUiLibraries": true,
+  "rpc": "offline memory fixtures",
+  "liveWeChat": "not-tested",
+  "electronNative": "not-tested",
+  "gitCommitCreated": false
+}
