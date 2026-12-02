@@ -142,6 +142,7 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
                                           'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})
         derived['images'] = self._usable(derived)
         with self.store.transaction():
+            self._channel(channel['channel_id'])
             draft_id = self._insert(version['document_id'], platform, channel['channel_id'], version['version_id'],
                                     version['content_hash'], derived, edited)
         return self._view(self._row(draft_id))

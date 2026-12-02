@@ -10,6 +10,7 @@ import { accountStore } from "../../../data/client";
 import { docRpc, formatTime } from "../documentsApi";
 import { PLATFORM_INFO, type Platform, type ChannelAccount, type DraftSummary, type PlatformDraft } from "./api";
 import { shortId, useAlive } from "./shared";
+import { ChannelAccountManager } from "./ChannelAccountManager";
 import { DraftEditor } from "./DraftEditor";
 import "../../../styles/platform.css";
 
@@ -19,7 +20,8 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const alive = useAlive();
   const owner = React.useRef(accountStore.get());
   const here = React.useCallback(() => alive.current && accountStore.get() === owner.current, [alive]);
-  const [accounts, setAccounts] = React.useState<ChannelAccount[] | null>(null);
+  const [allAccounts, setAccounts] = React.useState<ChannelAccount[] | null>(null);
+  const accounts = allAccounts?.filter(row => row.state !== "archived");
   const [channelId, setChannelId] = React.useState<string>("");
   const [allDrafts, setAllDrafts] = React.useState<DraftSummary[]>([]);
   const drafts = React.useMemo(() => allDrafts.filter(d => d.platform === platform), [allDrafts, platform]);
@@ -34,23 +36,27 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const [restoring, setRestoring] = React.useState<string | null>(null);
   const restoreLock = React.useRef(false);
   const archiveRead = React.useRef(0);
+  const activeRead = React.useRef(0);
   const [alias, setAlias] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (preferred?: string) => {
+    if (!here()) return;
+    const read = ++activeRead.current;
     setError(null);
     try {
       const [list, rows] = await Promise.all([
-        docRpc<ChannelAccount[]>("channels.accounts_list", { platform }),
-        docRpc<DraftSummary[]>("channels.drafts_list", { document_id: documentId })]);
-      if (!here()) return;
+        docRpc<ChannelAccount[]>("channels.accounts_list", { account_id: owner.current, platform, include_archived: true }),
+        docRpc<DraftSummary[]>("channels.drafts_list", { account_id: owner.current, document_id: documentId })]);
+      if (!here() || read !== activeRead.current) return;
       const mine = rows.filter(r => r.platform === platform);
       setAccounts(list); setAllDrafts(rows);
-      setChannelId(current => list.some(a => a.channel_id === current) ? current : list[0]?.channel_id ?? "");
+      const enabled = list.filter(a => a.state !== "archived");
+      setChannelId(current => enabled.some(a => a.channel_id === current) ? current : enabled[0]?.channel_id ?? "");
       setDraftId(current => {
         const next = preferred ?? current;
         return mine.some(r => r.draft_id === next) ? next : mine[0]?.draft_id ?? null;
       });
-    } catch (problem) { if (here()) setError(problem); }
+    } catch (problem) { if (here() && read === activeRead.current) setError(problem); }
   }, [documentId, here, platform]);
   React.useEffect(() => { void load(); }, [load]);
 
@@ -99,11 +105,12 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
     finally { if (alive.current) setBusy(null); }
   };
   const create = async () => {
-    if (!channelId) return;
+    if (!channelId || !here()) return;
     setBusy("create");
     try {
       await flush();
-      const draft = await docRpc<PlatformDraft>("channels.draft_create", { document_id: documentId, channel_id: channelId,
+      if (!here()) return;
+      const draft = await docRpc<PlatformDraft>("channels.draft_create", { account_id: owner.current, document_id: documentId, channel_id: channelId,
         platform, base_revision: revision(), ...(origin ? { from_draft_id: origin } : {}) });
       if (!here()) return;
       await load(); setDraftId(draft.draft_id);
@@ -114,7 +121,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   };
 
   if (error != null) return <ErrorNote error={error} onRetry={() => void load()} retryLabel="重新载入" />;
-  if (!accounts) return <div className="ice-doc-center"><Spinner /></div>;
+  if (!accounts || !allAccounts) return <div className="ice-doc-center"><Spinner /></div>;
   const channel = accounts.find(a => a.channel_id === channelId);
   const sameName = (a: ChannelAccount) => accounts.filter(b => b.display_name === a.display_name).length > 1;
   return (
@@ -133,6 +140,8 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
           <Button size="sm" variant="primary" type="submit" loading={busy === "alias"} disabled={!alias.trim()}>添加</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => setAlias(null)}>取消</Button>
         </form>}
+        <ChannelAccountManager accounts={allAccounts} accountId={owner.current} here={here}
+          onChanged={async () => { await load(); if (archiveOpen && here()) await loadArchived(); }} />
         <p className="ice-doc-muted">账号别名只保存在当前公众号工作区，用来区分你的多个{info.label}号，每个别名在内嵌网页里各自登录；应用不核验平台账号。</p>
       </section>
       <div className="ice-doc-row">
@@ -165,6 +174,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
         </>}
       </details>
       {draftId && <DraftEditor key={draftId} draftId={draftId} revision={revision} flush={flush}
+                               channel={allAccounts.find(a => a.channel_id === drafts.find(d => d.draft_id === draftId)?.channel_id)}
                                here={here} onChanged={() => { void load(); if (archiveOpen) void loadArchived(); }} />}
     </div>
   );

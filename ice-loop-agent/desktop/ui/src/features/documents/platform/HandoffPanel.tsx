@@ -39,7 +39,7 @@ export function HandoffPanel({ draft, register, registrationOpen }: { draft: Pla
     {item && <label>已导出的快照 <select value={item.delivery_id} onChange={e => select(e.target.value)}>
       {exports.map(d => <option key={d.delivery_id} value={d.delivery_id}>{d.channel_name} · 第 {d.draft_revision} 版 · {formatTime(d.created_at)} · {d.fingerprint.slice(0, 8)}</option>)}
     </select></label>}
-    {item && history?.available && !existing && <Button size="sm" disabled={busy} onClick={() => void run("channels.h5_start", {
+    {item && history?.available && draft.channel?.state !== "archived" && !existing && <Button size="sm" disabled={busy} onClick={() => void run("channels.h5_start", {
       draft_id: draft.draft_id, delivery_id: item.delivery_id, fingerprint: item.fingerprint, channel_id: item.channel_id,
     })}>交接此快照</Button>}
     {!item && <p>导出抖音图文包后可选择交付快照。</p>}

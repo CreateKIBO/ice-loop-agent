@@ -8,7 +8,7 @@ import { toast } from "../../../components/toast";
 import { copyPlainText } from "../../../data/clipboard";
 import { openWebsite } from "../../../data/websites";
 import { docRpc, formatTime } from "../documentsApi";
-import { ASPECTS, type Aspect, type ImagePreview, type PlatformDraft, type SourceCompare } from "./api";
+import { ASPECTS, type Aspect, type ChannelAccount, type ImagePreview, type PlatformDraft, type SourceCompare } from "./api";
 import { fieldsOf, sameFields } from "./shared";
 import { ConflictReview } from "./ConflictReview";
 import { usePlatformDraft } from "./usePlatformDraft";
@@ -30,8 +30,8 @@ function SaveState({ state }: { state: "saving" | "dirty" | "saved" }) {
   return <span className={"ice-platform-save is-" + state} role="status" aria-live="polite"><span aria-hidden="true" />{label}</span>;
 }
 
-export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
-  draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
+export function DraftEditor({ draftId, revision, flush, here, onChanged, channel }: {
+  channel?: ChannelAccount; draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
 }) {
   const {draft, local, review, resolve, saving, error, edit, settled, reload, accept} = usePlatformDraft(draftId, here);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -65,9 +65,20 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
     return () => { active = false; };
   }, [showParagraphs, sourceVersion, draftId, here]);
 
+  const channelName = channel?.display_name;
+  const channelState = channel?.state;
+  const channelStamp = JSON.stringify([channelName, channelState]);
+  const lastChannelStamp = React.useRef(channelStamp);
+  React.useEffect(() => {
+    if (channelStamp === lastChannelStamp.current) return;
+    lastChannelStamp.current = channelStamp;
+    void reload();
+  }, [channelStamp, reload]);
+
   if (error != null) return <ErrorNote error={error} onRetry={() => void reload()} retryLabel="重新载入平台稿" />;
   if (!draft || !local) return <div className="ice-doc-center"><Spinner /></div>;
   if (review) return <ConflictReview key={draft.revision} draft={draft} copy={review} onConfirm={resolve} busy={saving} />;
+  const accountStopped = (channelState ?? draft.channel.state) === "archived";
   const dirty = !sameFields(local, fieldsOf(draft));
   const rules = draft.rules;
   const spec = draft.spec;
@@ -301,11 +312,12 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
       <NotePreview fields={local} previews={previews} channel={draft.channel.display_name} label={draft.platform_label}
                    defaultRatio={spec.preview_ratio} showCaptions={draft.platform === "douyin"} />
 
+      {accountStopped && <p role="status">此稿绑定的账号已停用。恢复账号后可以继续交付。</p>}
       <div className="ice-doc-row ice-doc-actions ice-platform-actions" role="toolbar" aria-label="交付操作">
         <Button size="sm" loading={busy === "copy-title"} onClick={() => void copy("title")}>复制标题</Button>
-        <Button size="sm" variant="primary" loading={busy === "copy-text"} onClick={() => void copy("text")}>复制{spec.body_label}与话题</Button>
-        <Button size="sm" loading={busy === "export"} disabled={!dirty && !draft.complete} onClick={() => void exportPackage()}>导出图文包</Button>
-        <Button size="sm" onClick={openCreator}>打开创作者后台</Button>
+        <Button size="sm" variant="primary" disabled={accountStopped} loading={busy === "copy-text"} onClick={() => void copy("text")}>复制{spec.body_label}与话题</Button>
+        <Button size="sm" loading={busy === "export"} disabled={accountStopped || (!dirty && !draft.complete)} onClick={() => void exportPackage()}>导出图文包</Button>
+        <Button size="sm" disabled={accountStopped} onClick={openCreator}>打开创作者后台</Button>
       </div>
       <p className="ice-doc-muted">导出包含 标题.txt、{draft.platform === "douyin" ? "作品描述.txt、图片说明.txt" : "正文.txt"}、话题.txt、发布文案.txt 与按顺序编号的图片（01-封面…）。在后台上传、预览并由你决定发表。</p>
 
