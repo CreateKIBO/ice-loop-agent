@@ -47,6 +47,14 @@ class DeliveryMixin:
                                json.dumps(evidence, ensure_ascii=False) if evidence is not None else None))
         return delivery_id
 
+    def copy_payload(self, params: dict) -> dict:
+        mode = params.get('mode')
+        if mode not in ('title', 'text'):
+            raise DocumentError('复制类型无效')
+        _draft, _channel, _resolved, snap, digest = self._frozen(params)
+        text = snap['title'] if mode == 'title' else common.compose_text(snap['body'], snap['topics'])
+        return {'text': text, 'fingerprint': digest}
+
     def delivery_record(self, params: dict) -> dict:
         if params.get('kind') != 'copy_text':
             raise DocumentError('交付记录类型无效')

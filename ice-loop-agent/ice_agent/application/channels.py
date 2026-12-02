@@ -16,7 +16,7 @@ _ROUTES = {
     'channels.draft_save': 'draft_save', 'channels.draft_archive': 'draft_archive',
     'channels.images': 'images', 'channels.source_images': 'source_images',
     'channels.source_compare': 'source_compare', 'channels.source_adopt': 'source_adopt', 'channels.source_ignore': 'source_ignore',
-    'channels.delivery_record': 'delivery_record', 'channels.export_package': 'export_package',
+    'channels.copy_payload': 'copy_payload', 'channels.delivery_record': 'delivery_record', 'channels.export_package': 'export_package',
     'channels.verify_package': 'verify_package',
     'channels.publication_register': 'publication_register', 'channels.publication_withdraw': 'publication_withdraw',
     # v3.33 规则实测值、原文段落、超长拆篇与图卡入库

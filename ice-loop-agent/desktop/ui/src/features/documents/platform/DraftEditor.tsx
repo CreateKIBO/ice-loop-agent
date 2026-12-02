@@ -5,11 +5,12 @@ import { motion } from "motion/react";
 import { Button, Input, Spinner } from "../../../components/ui";
 import { ErrorNote } from "../../../components/ErrorNote";
 import { toast } from "../../../components/toast";
+import { accountStore } from "../../../data/client";
 import { copyPlainText } from "../../../data/clipboard";
 import { openWebsite } from "../../../data/websites";
 import { docRpc, formatTime } from "../documentsApi";
 import { ASPECTS, type Aspect, type ChannelAccount, type ImagePreview, type PlatformDraft, type SourceCompare } from "./api";
-import { fieldsOf, sameFields } from "./shared";
+import { fieldsOf, sameFields, useAlive } from "./shared";
 import { ConflictReview } from "./ConflictReview";
 import { usePlatformDraft } from "./usePlatformDraft";
 import { Thumb, ImagePicker } from "./images";
@@ -34,6 +35,8 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
   channel?: ChannelAccount; draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
 }) {
   const {draft, local, review, resolve, saving, error, edit, settled, reload, accept} = usePlatformDraft(draftId, here);
+  const editorAlive = useAlive();
+  const copyLock = React.useRef(false);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [previews, setPreviews] = React.useState<Record<string, ImagePreview>>({});
   const [picker, setPicker] = React.useState(false);
@@ -115,15 +118,39 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
   const addImage = (resource_id: string, caption: string) => edit({ images: [...local.images, { resource_id, caption, aspect: "original" }] });
 
   const copy = async (what: "title" | "text") => {
+    if (copyLock.current || !here()) return;
+    copyLock.current = true;
+    const owner = accountStore.get();
+    const active = () => editorAlive.current && here() && accountStore.get() === owner;
+    let copied = false;
     setBusy("copy-" + what);
     try {
       const current = await settled();
-      if (what === "title") { await copyPlainText(current.title); toast.success({ title: "已复制标题" }); return; }
-      await copyPlainText(current.text);
-      await docRpc("channels.delivery_record", { draft_id: current.draft_id, revision: current.revision, fingerprint: current.fingerprint, kind: "copy_text" });
-      if (here()) { toast.success({ title: `已复制${current.spec.body_label}与话题`, detail: `粘贴到创作者后台的${current.spec.body_label}框；复制不等于已发表。` }); void reload(); onChanged(); }
-    } catch (problem) { if (here()) toast.error({ title: "复制失败", detail: (problem as Error).message }); }
-    finally { if (here()) setBusy(null); }
+      if (!active()) return;
+      const scope = { account_id: owner, draft_id: current.draft_id, revision: current.revision, fingerprint: current.fingerprint };
+      const payload = await docRpc<{ text: string; fingerprint: string }>("channels.copy_payload", { ...scope, mode: what });
+      if (!active()) return;
+      if (payload.fingerprint !== scope.fingerprint) throw new Error("交付预览已变化，请刷新后再复制");
+      await copyPlainText(payload.text);
+      copied = true;
+      if (what === "title") {
+        if (active()) toast.success({ title: "已复制标题" });
+        return;
+      }
+      await docRpc("channels.delivery_record", { ...scope, kind: "copy_text" });
+      if (active()) {
+        toast.success({ title: `已复制${current.spec.body_label}与话题` });
+        void reload(); onChanged();
+      }
+    } catch (problem) {
+      if (active()) {
+        toast.error({ title: copied ? "已复制，交付记录未确认" : "复制未完成", detail: (problem as Error).message });
+        void reload();
+      }
+    } finally {
+      copyLock.current = false;
+      if (active()) setBusy(null);
+    }
   };
   const exportPackage = async () => {
     const bridge = window.ice;
@@ -314,8 +341,8 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
 
       {accountStopped && <p role="status">此稿绑定的账号已停用。恢复账号后可以继续交付。</p>}
       <div className="ice-doc-row ice-doc-actions ice-platform-actions" role="toolbar" aria-label="交付操作">
-        <Button size="sm" loading={busy === "copy-title"} onClick={() => void copy("title")}>复制标题</Button>
-        <Button size="sm" variant="primary" disabled={accountStopped} loading={busy === "copy-text"} onClick={() => void copy("text")}>复制{spec.body_label}与话题</Button>
+        <Button size="sm" disabled={accountStopped || busy?.startsWith("copy-")} loading={busy === "copy-title"} onClick={() => void copy("title")}>复制标题</Button>
+        <Button size="sm" variant="primary" disabled={accountStopped || busy?.startsWith("copy-")} loading={busy === "copy-text"} onClick={() => void copy("text")}>复制{spec.body_label}与话题</Button>
         <Button size="sm" loading={busy === "export"} disabled={accountStopped || (!dirty && !draft.complete)} onClick={() => void exportPackage()}>导出图文包</Button>
         <Button size="sm" disabled={accountStopped} onClick={openCreator}>打开创作者后台</Button>
       </div>

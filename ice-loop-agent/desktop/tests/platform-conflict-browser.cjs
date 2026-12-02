@@ -9,20 +9,35 @@ async function main() {
     stdin: {resolveDir: path.resolve(__dirname, '../ui/src'), loader: 'tsx', contents: `
       import React from 'react';
       import {createRoot} from 'react-dom/client';
+      import {Toaster} from './components/toast';
       import {DraftEditor} from './features/documents/platform/DraftEditor';
       import {accountStore} from './data/client';
       accountStore.set('A');
       const root = createRoot(document.getElementById('root'));
       const here = () => true;
+      createRoot(document.body.appendChild(document.createElement('div'))).render(<Toaster/>);
       const rule = {value:99, kind:'hint'};
       window.row = {draft_id:'draft', revision:1, title:'原标题', body:'原正文', topics:[], images:[],
         rules:{title_max:rule,body_max:rule,images_max:rule}, spec:{aspects:['original'],body_label:'正文'},
         source:{},channel:{display_name:'测试号'}, counts:{title:3,body:3}, platform:'xiaohongshu',
         platform_label:'小红书',issues:[], notices:[], complete:true, text:'原正文', image_status:[]};
       window.calls=[]; window.copies=[];
-      window.ice={copyText:async text=>window.copies.push(text),request:async(method,p)=>{
+      window.ice={copyText:async text=>{
+        if(window.denyClipboard) return {ok:false,message:'模拟剪贴板拒绝'};
+        window.copies.push(text);
+        return {ok:true};
+      },request:async(method,p)=>{
         window.calls.push({method,p});
         if(window.host) return window.host(method,p);
+        if(method==='channels.copy_payload'){
+          if(window.rejectPrepare || p.revision!==window.row.revision) throw Error('交付预览已过期');
+          if(window.holdCopy) await new Promise(resolve=>window.resumeCopy=resolve);
+          return {text:p.mode==='title'?window.row.title:'来自引擎的核验文案',fingerprint:p.fingerprint};
+        }
+        if(method==='channels.delivery_record'){
+          if(window.rejectRecord) throw Error('模拟交付登记失败');
+          return {delivery_id:'record'};
+        }
         if(method==='channels.images') return p.resource_ids.map(id=>({resource_id:id,ok:false,preview:''}));
         if(method==='channels.h5_history') return {available:false,operations:[]};
         if(method==='channels.draft_get') return structuredClone(window.row);
@@ -137,6 +152,40 @@ async function main() {
     await secondTitle.waitFor();
     assert.equal(await secondTitle.inputValue(),'窗口甲保存的标题');
     assert.equal(await page.evaluate(()=>window.row.title),'窗口甲保存的标题');
+    const copy = page.getByRole('button',{name:'复制描述与话题',exact:true});
+    const recordCalls = () => page.evaluate(()=>window.calls.filter(c=>c.method==='channels.delivery_record').length);
+
+    await page.evaluate(()=>window.rejectPrepare=true);
+    await copy.click();
+    await page.getByText('交付预览已过期',{exact:true}).waitFor();
+    assert.equal(await recordCalls(),0);
+    assert.deepEqual(await page.evaluate(()=>window.copies),[]);
+
+    await page.evaluate(()=>{window.rejectPrepare=false;window.denyClipboard=true;});
+    await copy.click();
+    await page.getByText('模拟剪贴板拒绝',{exact:true}).waitFor();
+    assert.equal(await recordCalls(),0);
+
+    await page.evaluate(()=>{window.denyClipboard=false;window.rejectRecord=true;});
+    await copy.click();
+    await page.getByText('已复制，交付记录未确认',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.copies),['来自引擎的核验文案']);
+
+    await page.evaluate(()=>window.rejectRecord=false);
+    await copy.click();
+    await page.getByText('已复制描述与话题',{exact:true}).waitFor();
+    assert.equal(await recordCalls(),2);
+
+    await page.evaluate(()=>window.holdCopy=true);
+    await copy.click();
+    await page.waitForFunction(()=>!!window.resumeCopy);
+    await page.evaluate(()=>{window.show(false);window.account('B');});
+    await title.waitFor({state:'detached'});
+    await page.evaluate(()=>window.resumeCopy());
+    await page.clock.install();
+    await page.clock.runFor(200);
+    assert.equal(await recordCalls(),2);
+    assert.equal(await page.evaluate(()=>window.copies.length),2);
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
