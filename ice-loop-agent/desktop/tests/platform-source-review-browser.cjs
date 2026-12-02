@@ -95,6 +95,39 @@ async function main() {
     await compare.getByText(/只保留前 20000 字/).waitFor();
     assert.equal(await bodyChoice.isEnabled(),true);
     assert.equal(await bodyChoice.isChecked(),false);
+    await button('暂不处理').click();
+
+    // Count Unicode code points, and keep rejected edits out of the real autosave path.
+    const bodyField = page.getByRole('textbox',{name:'正文',exact:true});
+    const allowed = '😀'.repeat(20000);
+    await bodyField.fill(allowed);
+    await page.getByText('已保存',{exact:true}).waitFor();
+    assert.ok((await bodyField.inputValue())===allowed, "editor must retain the 20,000-code-point body");
+    await bodyField.fill(allowed+'超');
+    await page.getByRole('status').filter({hasText:'超过本地上限 20000 字'}).waitFor();
+    assert.ok((await bodyField.inputValue())===allowed, "editor must retain the 20,000-code-point body");
+    await button('插入原文段落').click();
+    await page.getByRole('button',{name:'插入原文段落 1',exact:true}).click();
+    assert.ok((await bodyField.inputValue())===allowed, "editor must retain the 20,000-code-point body");
+    assert.ok((await rpc('channels.draft_get',{draft_id:seed.draft_id})).body===allowed, 'saved body must retain 20,000 code points');
+    await bodyField.fill('😀');
+    await page.getByText('1/1000',{exact:true}).waitFor();
+    const topic=page.getByLabel('添加话题');
+    await topic.fill('测试');
+    await topic.press('Enter');
+    await page.getByText('6/1000',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'删除话题 测试',exact:true}).click();
+    await page.getByText('1/1000',{exact:true}).waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    const almostFull = allowed.slice(0, -2);
+    await bodyField.fill(almostFull);
+    await bodyField.evaluate(area=>area.setSelectionRange(area.value.length,area.value.length));
+    await cdp.send('Input.imeSetComposition',{text:'中文',selectionStart:2,selectionEnd:2});
+    assert.ok((await bodyField.inputValue())===almostFull+'中文','IME intermediate text should remain visible');
+    await cdp.send('Input.insertText',{text:'中'});
+    await page.getByText('已保存',{exact:true}).waitFor();
+    assert.ok((await rpc('channels.draft_get',{draft_id:seed.draft_id})).body.endsWith('中'),'IME commit must autosave');
+    assert.ok((await bodyField.inputValue())===almostFull+'中','IME final text should fit');
   } finally {
     engine.stdin.end();
     if (browser) await browser.close();

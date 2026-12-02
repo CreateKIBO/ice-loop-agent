@@ -49,6 +49,9 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
   const paragraphs = sourceRows && sourceVersion === sourceRows.version ? sourceRows.rows : null;
   const [showParagraphs, setShowParagraphs] = React.useState(false);
   const bodyRef = React.useRef<HTMLTextAreaElement>(null);
+  const composingBody = React.useRef(false);
+  const [composition, setComposition] = React.useState<string | null>(null);
+  const [bodyLimitError, setBodyLimitError] = React.useState("");
   // 图片缩略图：按资源缓存，一次最多 60 张。
   const ensurePreviews = React.useCallback(async (ids: string[]) => {
     const missing = [...new Set(ids)].filter(id => !previews[id]).slice(0, 60);
@@ -99,17 +102,26 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
   const makeCover = (index: number) => edit({ images: [local.images[index], ...local.images.filter((_, i) => i !== index)] });
   const setAspect = (index: number, aspect: Aspect) => edit({ images: local.images.map((image, i) => i === index ? { ...image, aspect } : image) });
   const removeImage = (index: number) => edit({ images: local.images.filter((_, i) => i !== index) });
+  const editBody = (body: string) => {
+    const count = Array.from(body).length;
+    if (count > spec.stored_body_max) {
+      setBodyLimitError(`这次修改会使正文达到 ${count} 字，超过本地上限 ${spec.stored_body_max} 字。请缩短后再试。`);
+      return;
+    }
+    setBodyLimitError("");
+    if (body !== local.body) edit({body});
+  };
   /** 在正文光标处插入原文段落（前后补空行）。 */
   const insertParagraph = (text: string) => {
     const area = bodyRef.current, body = local.body;
     const at = area && document.activeElement === area ? area.selectionStart : body.length;
     const before = body.slice(0, at).replace(/\s*$/, ""), after = body.slice(at).replace(/^\s*/, "");
-    edit({ body: [before, text, after].filter(Boolean).join("\n\n") });
+    editBody([before, text, after].filter(Boolean).join("\n\n"));
   };
   /** 略去：从正文里删掉某段转换来的原文（找不到就提示，不猜测）。 */
   const omitExcerpt = (excerpt: string) => {
     if (!local.body.includes(excerpt)) { toast.info({ title: "正文里已经没有这段原文" }); return; }
-    edit({ body: local.body.replace(excerpt, "").replace(/\n{3,}/g, "\n\n").trim() });
+    editBody(local.body.replace(excerpt, "").replace(/\n{3,}/g, "\n\n").trim());
   };
   const locate = (position: number) => {
     const row = document.querySelector(`.ice-platform-images li[data-position="${position}"]`) as HTMLElement | null;
@@ -243,11 +255,23 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
         }} />}
 
       <h4 className="ice-platform-group">内容</h4>
-      <label><span className="ice-platform-label-row">标题<Counter value={draft.counts.title} limit={rules.title_max.value} local={local.title.length} /></span>
+      <label><span className="ice-platform-label-row">标题<Counter value={Array.from(local.title.trim()).length} limit={rules.title_max.value} /></span>
         <Input value={local.title} maxLength={100} onChange={event => edit({ title: event.target.value })} aria-label="平台稿标题" /></label>
-      <label><span className="ice-platform-label-row">{spec.body_label}<Counter value={draft.counts.body} limit={rules.body_max.value} local={local.body.length} /></span>
-        <textarea ref={bodyRef} className="ice-platform-body" value={local.body} rows={draft.platform === "douyin" ? 5 : 10} maxLength={20000} aria-label={spec.body_label}
-                  onChange={event => edit({ body: event.target.value })} /></label>
+      <label><span className="ice-platform-label-row">{spec.body_label}
+        <Counter value={composedBodyCount(local.body, local.topics)} limit={rules.body_max.value} /></span>
+        <textarea ref={bodyRef} className="ice-platform-body" value={composition ?? local.body} rows={draft.platform === "douyin" ? 5 : 10}
+          aria-label={spec.body_label}
+          onCompositionStart={() => { composingBody.current = true; }}
+          onCompositionEnd={event => {
+            composingBody.current = false;
+            setComposition(null);
+            editBody(event.currentTarget.value);
+          }}
+          onChange={event => {
+            if (composingBody.current) setComposition(event.target.value);
+            else editBody(event.target.value);
+          }} /></label>
+      {bodyLimitError && <p className="ice-platform-error" role="status">{bodyLimitError}</p>}
       <div className="ice-doc-row">
         <button type="button" className="ice-link-btn" aria-expanded={showParagraphs} onClick={() => setShowParagraphs(value => !value)}>{showParagraphs ? "收起原文段落" : "插入原文段落"}</button>
         <span className="ice-doc-muted">来自来源版本；先在{spec.body_label}里点一下光标位置，再选段落插入</span>
@@ -357,9 +381,17 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
     </div>
   );
 }
-function Counter({ value, limit, local }: { value: number; limit: number; local: number }) {
-  const shown = Math.max(value, local);
-  return <span className={"ice-doc-muted ice-platform-counter" + (shown > limit ? " is-over" : "")}>{shown}/{limit}</span>;
+// Mirror compose_text: count the text sent to the platform, including separators and #.
+function composedBodyCount(body: string, topics: string[]) {
+  const tags = topics.map(topic => "#" + topic).join(" ");
+  // Python str.strip also treats the four C0 separators as whitespace and leaves BOMs intact.
+  const trailing = /[\p{White_Space}\u001c-\u001f]+$/u;
+  const plain = (body.replace(trailing, "") + (tags ? "\n\n" + tags : ""))
+    .replace(/^[\p{White_Space}\u001c-\u001f]+/u, "").replace(trailing, "");
+  return Array.from(plain).length;
+}
+function Counter({ value, limit }: { value: number; limit: number }) {
+  return <span className={"ice-doc-muted ice-platform-counter" + (value > limit ? " is-over" : "")}>{value}/{limit}</span>;
 }
 function TopicsEditor({ topics, onChange }: { topics: string[]; onChange: (topics: string[]) => void }) {
   const [text, setText] = React.useState("");

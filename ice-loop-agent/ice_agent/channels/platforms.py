@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..documents.schema import DocumentError
-from .common import STORE_IMAGES_MAX, Spec
+from .common import STORE_BODY_MAX, STORE_IMAGES_MAX, Spec
 from .douyin import SPEC as DOUYIN
 from .xiaohongshu import SPEC as XIAOHONGSHU
 
@@ -19,4 +19,4 @@ def public(spec: Spec) -> dict:
     """界面需要的平台信息（不含函数）。"""
     return {'key': spec.key, 'label': spec.label, 'rules': spec.rules, 'rules_version': spec.rules_version,
             'creator_url': spec.creator_url, 'aspects': list(spec.aspects), 'preview_ratio': spec.preview_ratio,
-            'body_label': spec.body_label, 'caption_hint': spec.caption_hint, 'stored_images_max': STORE_IMAGES_MAX}
+            'body_label': spec.body_label, 'caption_hint': spec.caption_hint, 'stored_images_max': STORE_IMAGES_MAX, 'stored_body_max': STORE_BODY_MAX}

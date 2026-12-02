@@ -58,6 +58,18 @@ class TestSourceUpdates(Fixture):
                 manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
                 self.assertIn(cutoff, manifest['notices'])
 
+    def test_storage_limit_is_exposed_and_counts_non_bmp_characters_once(self):
+        draft = self.create()
+        limit = draft['spec']['stored_body_max']
+        unicode_body = '😀' * limit
+        saved = self.rpc('draft_save', draft_id=draft['draft_id'], revision=draft['revision'],
+                         fields={'body': unicode_body, 'topics': ['测试']})
+        self.assertEqual(saved['counts']['body'], limit + 5)
+        with self.assertRaisesRegex(DocumentError, '正文最多'):
+            self.rpc('draft_save', draft_id=draft['draft_id'], revision=saved['revision'],
+                     fields={'body': unicode_body + '超'})
+        self.assertEqual(self.rpc('draft_get', draft_id=draft['draft_id'])['body'], unicode_body)
+
     def test_new_truncation_counts_as_body_change_even_with_same_retained_text(self):
         content = self.source()
         content['doc']['content'] = [para('字' * 20000)]
