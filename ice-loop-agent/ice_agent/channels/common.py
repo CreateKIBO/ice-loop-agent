@@ -101,7 +101,7 @@ def _walk(nodes):
         children = node.get('content') or []
         if kind in ('paragraph', 'heading', 'codeBlock', 'rawHtml', 'rawBlock'):
             label = {'codeBlock': 'code', 'rawHtml': 'raw', 'rawBlock': 'raw'}.get(kind, kind)
-            text = _text(node)
+            text = plain_text_of(node) if label == 'code' else _text(node)
             if text or label == 'raw':
                 yield _text_part(label, text, block_id)
         elif kind in ('bulletList', 'orderedList'):

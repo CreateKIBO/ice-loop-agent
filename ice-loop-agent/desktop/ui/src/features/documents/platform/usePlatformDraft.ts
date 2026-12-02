@@ -105,12 +105,13 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     return inflight.current;
   };
 
-  function edit(patch: Partial<Fields>) {
+  function edit(patch: Partial<Fields> | ((latest: Fields) => Partial<Fields>)) {
     const server = current.current;
-    if (!server || !active() || reviewing.current) return;
+    if (!server || !active() || reviewing.current) return false;
     const previous = pending.get(key);
     const base = previous?.base ?? fieldsOf(server);
-    const next = {...(previous?.local ?? base), ...patch};
+    const latest = previous?.local ?? base;
+    const next = {...latest, ...(typeof patch === "function" ? patch(latest) : patch)};
     pending.set(key, {base, revision:previous?.revision ?? server.revision, local:next});
     setLocal(next);
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -120,6 +121,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
         if (active() && !reviewing.current) toast.error({title:"平台稿没有保存", detail:problem.message});
       });
     }, 700);
+    return true;
   }
   async function settled() {
     if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }

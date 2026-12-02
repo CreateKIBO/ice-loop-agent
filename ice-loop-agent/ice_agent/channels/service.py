@@ -168,7 +168,7 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
         if params.get('source_version_id', draft['source_version_id']) != draft['source_version_id']:
             raise DocumentError('平台稿的来源版本已变化，请重新载入')
         version = self.documents.docs.version(draft['document_id'], draft['source_version_id'])
-        return [{'block_id': p['block_id'], 'kind': p['kind'], 'text': p['text'][:4000]}
+        return [{'block_id': p['block_id'], 'kind': p['kind'], 'text': p['text'][:4000], 'truncated': len(p['text']) > 4000}
                 for p in common.read_blocks(version['content']) if p['type'] == 'text' and p['text']][:300]
 
     # ------------------------------------------------ 图卡：界面用 canvas 按模板绘制，这里只入库为派生图片

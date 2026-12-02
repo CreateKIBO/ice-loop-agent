@@ -39,7 +39,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
   const [picker, setPicker] = React.useState(false);
   const [compare, setCompare] = React.useState<SourceCompare | null>(null);
   const [card, setCard] = React.useState<{ template: CardTemplate; text: string; title?: string } | null | "open">(null);
-  type Paragraph = { block_id: string; kind: string; text: string };
+  type Paragraph = { block_id: string; kind: string; text: string; truncated: boolean };
   const [sourceRows, setSourceRows] = React.useState<{ version: string; rows: Paragraph[] } | null>(null);
   const sourceVersion = draft?.source_version_id;
   const paragraphs = sourceRows && sourceVersion === sourceRows.version ? sourceRows.rows : null;
@@ -220,7 +220,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
             {local.body.includes(item.text) && <span className="ice-doc-muted">已在{spec.body_label}中</span>}
             <button type="button" className="ice-link-btn" onMouseDown={event => event.preventDefault()} onClick={() => insertParagraph(item.text)}
                     aria-label={`插入原文段落 ${n + 1}`}>插入</button>
-            <button type="button" className="ice-link-btn" onClick={() => setCard({ template: item.kind === "code" || item.kind === "raw" ? "table" : "text", text: item.text })}>做成图卡</button>
+            <button type="button" className="ice-link-btn" onClick={() => setCard({ template: item.kind === "code" || item.kind === "raw" ? "table" : "text", text: item.text })}>{item.truncated ? "将前 4000 字做成图卡" : "做成图卡"}</button>
           </span></li>)}
         {paragraphs?.length === 0 && <li className="ice-doc-muted">来源版本里没有文字段落。</li>}
       </ol>}
@@ -230,11 +230,14 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
         <div className="ice-doc-row"><strong>图片（{local.images.length}）</strong><span className="ice-doc-muted">第 1 张为封面 · 建议不超过 {rules.images_max.value} 张</span>
           <span style={{ flex: 1 }} /><Button size="sm" variant="ghost" onClick={() => setCard(value => value ? null : "open")}>图卡</Button>
           <Button size="sm" variant="ghost" onClick={() => setPicker(value => !value)}>{picker ? "收起选图" : "添加图片"}</Button></div>
-        {card && <CardMaker key={card === "open" ? "open" : card.text.slice(0, 30)} draft={draft} seed={card === "open" ? null : card}
-          cover={local.images[0] ? previews[local.images[0].resource_id] : undefined} onClose={() => setCard(null)}
-          onAdd={(resource_id, caption, first) => {
-            const image = { resource_id, caption, aspect: "original" as Aspect };
-            edit({ images: first ? [image, ...local.images] : [...local.images, image] });
+        {card && <CardMaker key={card === "open" ? "open" : JSON.stringify(card)} draft={draft} seed={card === "open" ? null : card}
+          imageCount={local.images.length} cover={local.images[0] ? previews[local.images[0].resource_id] : undefined} onClose={() => setCard(null)}
+          onAdd={(cards, first) => {
+            const changed = edit(latest => {
+              if (latest.images.length + cards.length > draft.spec.stored_images_max) throw new Error("图片数量已变化，剩余位置不足。");
+              return { images: first ? [...cards, ...latest.images] : [...latest.images, ...cards] };
+            });
+            if (!changed) throw new Error("请先核对当前平台稿，再加入图卡。");
           }} />}
         <ol className="ice-platform-images">
           {local.images.map((image, index) => {
@@ -274,7 +277,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged }: {
               {notice.in_body && (present ? <button type="button" className="ice-link-btn" onClick={() => omitExcerpt(notice.excerpt!)}>略去这段</button>
                 : <span className="ice-doc-muted">已从{spec.body_label}略去</span>)}
               {notice.in_body && present && <span className="ice-doc-muted">保留为文字</span>}
-              <button type="button" className="ice-link-btn" onClick={() => setCard({ template: notice.kind === "quote" ? "text" : "table", text: notice.excerpt! })}>制成图卡</button>
+              <button type="button" className="ice-link-btn" onClick={() => setCard({ template: notice.kind === "quote" ? "text" : "table", text: notice.excerpt! })}>将摘录制成图卡</button>
             </span>}</li>;
         })}</ul>
       </details>}
