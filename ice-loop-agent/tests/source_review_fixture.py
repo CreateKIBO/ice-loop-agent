@@ -37,7 +37,11 @@ def main():
         for line in sys.stdin:
             method, params = json.loads(line)
             try:
-                value = freeze('母稿乙') if method == 'test.freeze' else handler.handle(method, params)
+                if method == 'test.long_body':
+                    source['doc']['content'].insert(0, para('长' * 20010))
+                    value = freeze('母稿丙')
+                else:
+                    value = freeze('母稿乙') if method == 'test.freeze' else handler.handle(method, params)
                 print(json.dumps({'value': value}))
             except ValueError as exc:
                 print(json.dumps({'error': str(exc)}))

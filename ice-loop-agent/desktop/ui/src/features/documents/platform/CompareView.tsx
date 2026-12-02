@@ -45,8 +45,9 @@ export function CompareView({ compare, previews, stale, onRefresh, onAdopt, onCa
   compare: SourceCompare; previews: Record<string, ImagePreview>; stale: boolean; onRefresh: () => void;
   onAdopt: (fields: Field[]) => Promise<void>; onCancel: () => void;
 }) {
+  const bodyTruncation = compare.notices.find(notice => notice.kind === "body_truncated");
   const [pick, setPick] = React.useState<Record<Field, boolean>>({
-    title: compare.changed.title && !compare.edited.title, body: compare.changed.body && !compare.edited.body,
+    title: compare.changed.title && !compare.edited.title, body: compare.changed.body && !compare.edited.body && !bodyTruncation,
     images: compare.changed.images && !compare.edited.images,
   });
   const [busy, setBusy] = React.useState(false);
@@ -68,6 +69,7 @@ export function CompareView({ compare, previews, stale, onRefresh, onAdopt, onCa
         <strong>{label[key]}</strong> {compare.changed[key] ? "可对照更新" : "无变化"}</label>
       {compare.edited[key] && compare.changed[key] && <p className="ice-platform-error">你改过这一项，请核对采纳后的内容。</p>}
       {compare.changed[key] && key === "title" && <><p>当前稿 · {compare.current.title}</p><p>采纳后 · {compare.candidate.title}</p></>}
+      {key === "body" && bodyTruncation && <p className="ice-platform-error">{bodyTruncation.message}</p>}
       {compare.changed[key] && key === "body" && <BodyDifference current={compare.current.body} candidate={compare.candidate.body} />}
       {compare.changed[key] && key === "images" && <>
         <p>当前图集</p><ImageList images={compare.current.images} previews={previews} />

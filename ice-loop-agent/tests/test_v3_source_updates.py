@@ -35,6 +35,43 @@ class TestSourceUpdates(Fixture):
         request = {k: plan[k] for k in ('draft_id', 'revision', 'version_id', 'comparison_id')}
         return self.rpc('source_adopt', **{**request, **overrides}, fields=list(fields))
 
+    def test_long_body_is_editable_and_truncation_evidence_survives_export(self):
+        marker = '完整母稿的末尾'
+        body = '字' * 20000
+        for platform in ('xiaohongshu', 'douyin'):
+            with self.subTest(platform=platform):
+                content = self.source()
+                content['doc']['content'] = [para(body + marker), image(self.images[0]['resource_id'], '封面'),
+                                             {'type': 'codeBlock', 'content': [{'type': 'text', 'text': '末尾代码'}]}]
+                version = self.freeze(content)
+                draft = self.create(platform)
+                self.assertEqual(draft['body'], body)
+                cutoff = next(n for n in draft['notices'] if n['kind'] == 'body_truncated')
+                self.assertIn('20000', cutoff['message'])
+                self.assertIn(marker, self.docs.version({'document_id': self.doc, 'version_id': version})['markdown'])
+                if platform == 'xiaohongshu':
+                    self.assertFalse(next(n for n in draft['notices'] if n['kind'] == 'code')['in_body'])
+                saved = self.rpc('draft_save', draft_id=draft['draft_id'], revision=draft['revision'], fields={'body': body[:-1] + '改'})
+                self.assertEqual(len(saved['body']), 20000)
+                folder = self.root / platform
+                self.rpc('export_package', **{**saved, 'destination': str(folder)})
+                manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+                self.assertIn(cutoff, manifest['notices'])
+
+    def test_new_truncation_counts_as_body_change_even_with_same_retained_text(self):
+        content = self.source()
+        content['doc']['content'] = [para('字' * 20000)]
+        self.freeze(content)
+        draft = self.create()
+        content['doc']['content'].append(para('没有进入平台稿的段落'))
+        self.freeze(content)
+        plan = self.compare(draft)
+        self.assertEqual(plan['current']['body'], plan['candidate']['body'])
+        self.assertTrue(plan['changed']['body'])
+        self.assertTrue(any(n['kind'] == 'body_truncated' for n in plan['notices']))
+        adopted = self.adopt(plan, 'body')
+        self.assertTrue(any(n['kind'] == 'body_truncated' for n in adopted['notices']))
+
     def test_title_only_version_visible_ignorable_and_reversible(self):
         draft = self.create()
         title = draft['title']

@@ -234,6 +234,14 @@ def normalize_fields(params: dict, spec: Spec) -> dict:
     return out
 
 
+def bound_source_body(text: str, notices: list[dict], label: str) -> str:
+    """Cap generated copy at the same local limit as author edits."""
+    if len(text) > STORE_BODY_MAX:
+        notices.append({'block_id': '', 'kind': 'body_truncated',
+                        'message': f'{label}生成时只保留前 {STORE_BODY_MAX} 字，后续 {len(text) - STORE_BODY_MAX} 字仍在母稿中。请核对正文末尾。'})
+    return text[:STORE_BODY_MAX]
+
+
 def compose_text(body: str, topics: list[str]) -> str:
     """复制到正文/描述框的内容：正文 + 话题（# 开头，空格分隔）。标题单独复制。"""
     tags = ' '.join('#' + topic for topic in topics)

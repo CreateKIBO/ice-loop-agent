@@ -33,6 +33,10 @@ class SourceUpdatesMixin:
         derived = spec.derive(version['content'], version['title'])
         usable = self._usable(derived)
         changed = {key: before[key] != derived[key] for key in FIELDS}
+        before_body_limits = [n for n in before['notices'] if n['kind'] == 'body_truncated']
+        after_body_limits = [n for n in derived['notices'] if n['kind'] == 'body_truncated']
+        if before_body_limits != after_body_limits:
+            changed['body'] = True
         # A change past the local capacity can alter the omission report while
         # leaving every retained image identical.
         before_notices = [n for n in before['notices'] if n['kind'] in IMAGE_NOTICES]

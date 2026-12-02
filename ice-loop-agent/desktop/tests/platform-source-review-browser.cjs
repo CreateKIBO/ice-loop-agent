@@ -85,6 +85,16 @@ async function main() {
     await paragraphs.getByText('新版附注', {exact:true}).waitFor();
     assert.equal(await paragraphs.getByText('旧版附注',{exact:true}).count(),0);
     assert.equal(stored.source.outdated,false);
+
+    const longRevision = await rpc('test.long_body', {});
+    await page.setContent('<div id="root"></div>');
+    await page.evaluate(s => { window.seed = s; }, {...seed, revision:longRevision});
+    await page.addScriptTag({content:bundle.find(f => f.path.endsWith('.js')).text});
+    await button('对照并选择采纳').click();
+    const bodyChoice = compare.getByRole('checkbox',{name:'采纳正文或作品描述'});
+    await compare.getByText(/只保留前 20000 字/).waitFor();
+    assert.equal(await bodyChoice.isEnabled(),true);
+    assert.equal(await bodyChoice.isChecked(),false);
   } finally {
     engine.stdin.end();
     if (browser) await browser.close();

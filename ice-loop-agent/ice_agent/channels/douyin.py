@@ -63,7 +63,8 @@ def derive(content: dict, title: str) -> dict:
                             'message': f"{labels[part['kind']]}没有进入作品描述；需要展示时可以制成图卡加入图集",
                             'excerpt': part['text'][:2000], 'in_body': False})
     notices.extend(common.missing_notices(parts))
-    return {'title': title.strip()[:STORE_TITLE_MAX], 'body': description, 'topics': [],
+    body = common.bound_source_body(description, notices, '作品描述')
+    return {'title': title.strip()[:STORE_TITLE_MAX], 'body': body, 'topics': [],
             'images': common.ordered_images(content, parts, caption, notices=notices), 'notices': notices}
 
 
