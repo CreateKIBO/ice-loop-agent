@@ -5,6 +5,7 @@ import os
 from unittest import skipUnless
 
 from ice_agent.application.channels import ChannelsHandler
+from ice_agent.application.documents import DocumentsHandler
 from ice_agent.documents.schema import DocumentError
 from tests.test_v3_platform_drafts import Fixture
 
@@ -91,6 +92,30 @@ class TestPackageVerification(Fixture):
         (first / 'manifest.json').unlink()
         self.assertEqual(self.verify(args)['status'], 'different')
         self.assertEqual(self.verify({**args, 'delivery_id': second['delivery_id']})['status'], 'intact')
+
+    def test_verify_historical_export_beyond_recent_list_while_archived(self):
+        folder, args = self.export('douyin', 'earliest')
+        newest = self.channels.export_package({**args, 'destination': str(self.root / 'newest')})
+        for _ in range(30):
+            self.channels.delivery_record({**args, 'kind': 'copy_text'})
+        self.channels.draft_archive(args)
+        draft = self.channels.draft_get(args)
+        self.channels.account_archive({'channel_id': draft['channel_id']})
+        self.assertNotIn(args['delivery_id'], {row['delivery_id'] for row in draft['deliveries']})
+        documents = DocumentsHandler(self.service)
+        scope = {'document_id': self.document, 'version_id': draft['source_version_id']}
+        page = documents.handle('documents.version_deliveries', scope)
+        self.assertNotIn(args['delivery_id'], {row['delivery_id'] for row in page['items']})
+        older = documents.handle('documents.version_deliveries', {**scope, 'before': page['next_cursor']})
+        old_row = next(row for row in older['items'] if row['delivery_id'] == args['delivery_id'])
+        new_row = next(row for row in older['items'] if row['delivery_id'] == newest['delivery_id'])
+        self.assertEqual(old_row['fingerprint'], new_row['fingerprint'])
+        (folder / 'manifest.json').unlink()
+        self.assertEqual(self.verify(old_row)['issues'], [{'kind': 'missing', 'path': 'manifest.json'}])
+        self.assertEqual(self.verify(new_row)['status'], 'intact')
+        self.account = {'id': 'another-workspace'}
+        with self.assertRaises(DocumentError):
+            self.verify(old_row)
 
     def test_synthetic_v35_upgrade_preserves_original_record(self):
         folder, args = self.export('douyin', 'bundle')

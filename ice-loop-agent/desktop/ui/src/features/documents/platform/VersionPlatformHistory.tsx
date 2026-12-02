@@ -4,6 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCurrentAccount } from "../../../data/client";
 import { ErrorNote } from "../../../components/ErrorNote";
 import { docRpc, formatTime, type VersionSummary } from "../documentsApi";
+import { PackageVerification } from "./PackageVerification";
 import { PublicationForm } from "./PublicationForm";
 import { HANDOFF_LABELS, PLATFORM_INFO, type Platform } from "./api";
 
@@ -58,6 +59,7 @@ function DeliveryList({ account, documentId, versionId }: { account: string; doc
       {row.registered > 0 && <div>作者已登记 {row.registered} 条</div>}
       {row.withdrawn > 0 && <div>已撤销登记 {row.withdrawn} 条</div>}
       {row.handoff_status && <div>{HANDOFF_LABELS[row.handoff_status]}{row.work_id && ` · 作品 ${row.work_id}`}</div>}
+      {row.kind === "export" && <PackageVerification accountId={account} draftId={row.draft_id} deliveryId={row.delivery_id} />}
       <button type="button" className="ice-link-btn" disabled={Boolean(target)} onClick={() => setTarget(row)}>按这次交付登记</button>
     </li>)}</ol>
     {target && <PublicationForm target={target} documentId={documentId} draftId={target.draft_id}

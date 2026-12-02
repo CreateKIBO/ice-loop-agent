@@ -1,4 +1,6 @@
 import * as React from "react";
+import { accountStore } from "../../../data/client";
+import { useAlive } from "./shared";
 import { Button } from "../../../components/ui";
 import { docRpc, formatTime } from "../documentsApi";
 
@@ -21,21 +23,28 @@ type Result = {
   issues: { kind: keyof typeof issueText; path: string }[];
 };
 
-export function PackageVerification({ draftId, deliveryId }: { draftId: string; deliveryId: string }) {
+export function PackageVerification({ accountId, draftId, deliveryId }: { accountId?: string; draftId: string; deliveryId: string }) {
   const [checked, setChecked] = React.useState<{ result: Result; at: string }>();
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [owner] = React.useState(() => accountId ?? accountStore.get());
+  const alive = useAlive();
+  const pending = React.useRef(false);
+  const here = () => alive.current && accountStore.get() === owner;
   async function verify() {
+    if (!here() || pending.current) return;
+    pending.current = true;
     setBusy(true);
     setChecked(undefined);
     setError("");
     try {
-      const result = await docRpc<Result>("channels.verify_package", { draft_id: draftId, delivery_id: deliveryId });
-      setChecked({ result, at: new Date().toISOString() });
+      const result = await docRpc<Result>("channels.verify_package", { account_id: owner, draft_id: draftId, delivery_id: deliveryId });
+      if (here()) setChecked({ result, at: new Date().toISOString() });
     } catch (problem) {
-      setError((problem as Error).message);
+      if (here()) setError((problem as Error).message);
     } finally {
-      setBusy(false);
+      pending.current = false;
+      if (here()) setBusy(false);
     }
   }
   return <div>

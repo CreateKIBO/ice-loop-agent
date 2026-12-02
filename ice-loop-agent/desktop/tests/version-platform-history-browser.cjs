@@ -16,11 +16,18 @@ async function main() {
       client.setDefaultOptions({queries:{retry:false}});
       const root = createRoot(document.getElementById('root'));
       const uses = ['chan-one', 'chan-two'].map((channel_id, n) => ({platform:'douyin', channel_id,
-        channel_name:'同名', published:n===0, platform_confirmed:false, deliveries:n===0?2:1}));
+        channel_name:'同名', published:n===0, platform_confirmed:false, deliveries:n===0?3:1}));
       window.calls = [];
       let fail = true;
       window.writes = [];
+      window.verifications = [];
       window.ice = {request:async(method, params)=>{
+        if (method === 'channels.verify_package') {
+          window.verifications.push(params);
+          if (params.delivery_id === 'd4')
+            return {status:'different',matched:4,issues:[{kind:'missing', path:'manifest.json'}]};
+          return {status:'intact',matched:5,issues:[]};
+        }
         if (method === 'channels.publication_register') {
           window.writes.push(params);
           if (window.writes.length === 1) throw Error('响应丢失');
@@ -34,7 +41,7 @@ async function main() {
           {...base,delivery_id:'d3',registered:1}, {...base,delivery_id:'d2',channel_id:'chan-two',handoff_status:'handed_off'}],
           next_cursor:'d2'};
         if (fail) {fail=false; throw Error('临时读取失败');}
-        return {items:[{...base,delivery_id:'d1',registered:window.writes.length ? 1 : 0,channel_name:'交付时旧名',withdrawn:1,kind:'copy_text'}],next_cursor:null};
+        return {items:[{...base,delivery_id:'d1',registered:window.writes.length ? 1 : 0,channel_name:'交付时旧名',withdrawn:1,kind:'copy_text'}, {...base,delivery_id:'d4',destination:'/offline/old'}],next_cursor:null};
       }};
       root.render(<QueryClientProvider client={client}><VersionPlatformHistory documentId="doc-a"
         version={{version_id:'ver-a',platform_uses:uses}}/></QueryClientProvider>);
@@ -48,11 +55,11 @@ async function main() {
     await page.addStyleTag({content: outputFiles.find(f=>f.path.endsWith('.css')).text});
     await page.addScriptTag({content: outputFiles.find(f=>f.path.endsWith('.js')).text});
     const button = name => page.getByRole('button',{name,exact:true});
-    await button('查看平台交付（3）').waitFor();
+    await button('查看平台交付（4）').waitFor();
     assert.equal(await page.evaluate(()=>window.calls.length),0);
     await page.getByText('抖音 · 同名（chan-one） · 作者已登记',{exact:true}).waitFor();
     await page.getByText('抖音 · 同名（chan-two）',{exact:true}).waitFor();
-    await button('查看平台交付（3）').click();
+    await button('查看平台交付（4）').click();
     const region = page.getByRole('region',{name:'本版本的平台交付'});
     await region.getByText('作者已登记 1 条').waitFor();
     await region.getByText('已交给平台（H5 交接）').waitFor();
@@ -63,12 +70,23 @@ async function main() {
     await button('重试读取交付记录').click();
     await region.getByText('已撤销登记 1 条').waitFor();
     await region.getByText('交付时旧名',{exact:false}).waitFor();
-    assert.equal(await region.getByRole('listitem').count(),3);
+    assert.equal(await region.getByRole('listitem').count(),4);
     assert.equal(await button('查看更早交付').count(),0);
     const calls = await page.evaluate(()=>window.calls);
     assert.deepEqual(calls.map(p=>p.before),[null,'d2','d2']);
     assert.ok(calls.every(p=>p.document_id==='doc-a' && p.version_id==='ver-a' && p.account_id==='workspace'));
     const oldRow = region.getByRole('listitem').filter({hasText:'交付时旧名'});
+    assert.equal(await oldRow.getByRole('button',{name:'复核本地图文包'}).count(),0);
+    const olderExport = region.getByRole('listitem').filter({hasText:'交付 d4'});
+    const newerExport = region.getByRole('listitem').filter({hasText:'交付 d3'});
+    await olderExport.getByRole('button',{name:'复核本地图文包'}).click();
+    await olderExport.getByText('缺失 · manifest.json',{exact:true}).waitFor();
+    await newerExport.getByRole('button',{name:'复核本地图文包'}).click();
+    await newerExport.getByText('文件与导出时一致',{exact:true}).waitFor();
+    await olderExport.getByText('图文包有差异',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.verifications),['d4','d3'].map(delivery_id=>({
+      account_id:'workspace',draft_id:'draft-a',delivery_id,
+    })));
     await oldRow.getByRole('button',{name:'按这次交付登记'}).click();
     const form = region.getByRole('region',{name:'登记这次交付的作品'});
     await form.getByText('绑定交付 d1',{exact:true}).waitFor();
