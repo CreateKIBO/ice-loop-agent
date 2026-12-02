@@ -6,6 +6,7 @@ from pathlib import Path
 from tests.schema_fixtures import downgrade_to_19
 import sqlite3
 import subprocess
+import sys
 import unittest
 from contextlib import closing
 from unittest.mock import patch
@@ -89,7 +90,7 @@ class TestStartupRecovery(unittest.TestCase):
             ('backup.inspect', {'file_path':str(self.package)}),
             ('backup.restore', {'file_path':str(self.package), 'destination':str(destination), 'package_hash':summary['package_hash']}),
         ]:
-            child = subprocess.run([str(REPO / '.venv/Scripts/python.exe'), '-X', 'utf8', '-B',
+            child = subprocess.run([sys.executable, '-X', 'utf8', '-B',
                 '-m', 'ice_agent.desktop_service', '--project-root', str(REPO),
                 '--runtime-root', str(scratch), '--recovery-operation', operation],
                 cwd=REPO, input=json.dumps(params), capture_output=True, text=True, encoding='utf-8', env=env, timeout=30)
@@ -126,7 +127,7 @@ class TestStartupRecovery(unittest.TestCase):
         settings = json.loads(settings_file.read_text(encoding='utf-8'))
         settings['accounts'][settings['active_account_id']]['name'] = '中文验收公众号'
         settings_file.write_text(json.dumps(settings, ensure_ascii=False), encoding='utf-8')
-        command = [str(REPO / '.venv/Scripts/python.exe'), '-X', 'utf8', '-B', '-c',
+        command = [sys.executable, '-X', 'utf8', '-B', '-c',
             "import sys;from pathlib import Path;from ice_agent.startup_recovery import main;sys.stdout.reconfigure(encoding='gbk');sys.exit(main('workspace.inspect',Path(sys.argv[1])))",
             str(self.root / 'scratch')]
         for runtime, expected_code in [(self.runtime, 0), (self.root / 'missing', 1)]:

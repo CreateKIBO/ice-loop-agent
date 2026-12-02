@@ -23,18 +23,25 @@ def derive(content: dict, title: str) -> dict:
     """首版笔记：完整正文（标题、列表、引用、代码都转成纯文字），只用原文与资源顺序，作者可随后删改。"""
     parts = common.read_blocks(content)
     paragraphs, notices = [], []
+    end = 0
     for part in parts:
         if part['type'] != 'text':
             continue
         if part['text']:
+            end += len(part['text']) + (2 if paragraphs else 0)
             paragraphs.append(part['text'])
         if part['kind'] in _CONVERTED:
             # excerpt：转成文字后放进正文的原样内容，作者可以“略去”（从正文删掉）或“制图”（做成图卡）。
-            notices.append({'block_id': part['block_id'], 'kind': part['kind'], 'message': _CONVERTED[part['kind']],
-                            'excerpt': part['text'][:2000], 'in_body': bool(part['text'])})
+            message = _CONVERTED[part['kind']]
+            in_body = bool(part['text']) and end <= STORE_BODY_MAX
+            if part['text'] and not in_body:
+                message = '此段超出正文的本地保留范围，母稿中可查看完整内容。'
+            notices.append({'block_id': part['block_id'], 'kind': part['kind'], 'message': message,
+                            'excerpt': part['text'][:2000], 'in_body': in_body})
     notices.extend(common.missing_notices(parts))
-    return {'title': title.strip()[:STORE_TITLE_MAX], 'body': '\n\n'.join(paragraphs)[:STORE_BODY_MAX],
-            'topics': [], 'images': common.ordered_images(content, parts), 'notices': notices}
+    body = common.bound_source_body('\n\n'.join(paragraphs), notices, '正文')
+    return {'title': title.strip()[:STORE_TITLE_MAX], 'body': body,
+            'topics': [], 'images': common.ordered_images(content, parts, notices=notices), 'notices': notices}
 
 
 def export_texts(draft: dict) -> dict[str, str]:

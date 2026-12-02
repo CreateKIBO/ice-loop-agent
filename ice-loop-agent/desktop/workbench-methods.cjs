@@ -31,8 +31,8 @@ module.exports = Object.freeze([
   'wechat.group_preview', 'wechat.group_sync',
   // v3 普通文章 / 收藏 / 人工发布登记（documents.copy_payload、delivery_record、image_import 只供主进程，不在此列）
   'documents.list', 'documents.create', 'documents.get', 'documents.save_working', 'documents.commit_version',
-  'documents.versions', 'documents.version', 'documents.restore', 'documents.update_meta', 'documents.trash',
-  'documents.untrash', 'documents.delete_forever', 'documents.skill_binding', 'documents.duplicate', 'documents.markdown', 'documents.open_legacy',
+  'documents.versions', 'documents.version_deliveries', 'documents.version', 'documents.restore', 'documents.update_meta', 'documents.trash',
+  'documents.untrash', 'documents.delete_forever', 'documents.delete_preview', 'documents.delete_reviewed', 'documents.skill_binding', 'documents.duplicate', 'documents.markdown', 'documents.open_legacy',
   'documents.convert_paste', 'documents.import_paste', 'documents.import_original', 'documents.reconvert',
   'documents.image_import_data', 'documents.image_view', 'documents.images_library',
   'documents.image_edit', 'documents.image_source_update', 'documents.import_docx',
@@ -55,11 +55,13 @@ module.exports = Object.freeze([
   'channels.accounts_list', 'channels.account_save', 'channels.account_archive',
   'channels.drafts_list', 'channels.draft_create', 'channels.draft_get', 'channels.draft_save', 'channels.draft_archive',
   'channels.images', 'channels.source_images', 'channels.source_compare', 'channels.source_adopt', 'channels.source_ignore',
-  'channels.delivery_record', 'channels.export_package', 'channels.publication_register', 'channels.publication_withdraw',
+  'channels.h5_history', 'channels.h5_start', 'channels.h5_check', 'channels.h5_cancel',
+  'channels.draft_deliveries', 'channels.copy_payload', 'channels.delivery_record', 'channels.export_package', 'channels.verify_package', 'channels.publication_register', 'channels.publication_withdraw',
   // v3.31 平台稿可选 AI 改编：只产出建议，作者逐项采纳
   'channels.adapt_start', 'channels.adapt_list', 'channels.adapt_get', 'channels.adapt_cancel', 'channels.adapt_dismiss', 'channels.adapt_apply',
   // v3.32 平台后台实测：样稿、逐项记录与两平台对照报告
   'channels.samples_create', 'channels.field_tests', 'channels.field_test_create', 'channels.field_test_save', 'channels.field_report',
   // v3.33 规则后台实测值、原文段落、超长拆篇与图卡入库
-  'channels.rules_get', 'channels.rules_save', 'channels.source_paragraphs', 'channels.split_plan', 'channels.draft_split', 'channels.card_import',
+  'channels.rules_get', 'channels.rules_save', 'channels.source_paragraphs', 'channels.split_plan', 'channels.draft_split',
+  'channels.split_result', 'channels.card_import',
 ]);

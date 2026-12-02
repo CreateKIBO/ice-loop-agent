@@ -26,8 +26,23 @@ async function run() {
     window.calls=[];window.renderCalls=0;window.holdSave=false;window.conflictSave=false;window.failSave=false;
     const image={resource_id:'resource-owned',title:'测试图片',width:1,height:1,mime:'image/png',size:68,ok:true,
       preview:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR1cAAAAASUVORK5CYII='};
+    const channel={channel_id:'channel-test',state:'active',display_name:'测试账号',platform:'xiaohongshu'};
+    const rule={value:1000,kind:'hint'};
+    window.platformDraft={draft_id:'platform-one',document_id:'doc-one',channel,channel_id:channel.channel_id,
+      platform:'xiaohongshu',platform_label:'小红书',revision:1,state:'active',title:'小红书稿',body:'原文',topics:[],images:[],
+      issues:[],notices:[],complete:true,text:'原文',image_status:[],counts:{title:4,body:2},source:{},
+      spec:{aspects:['original'],body_label:'正文',stored_body_max:20000},rules:{title_max:rule,body_max:rule,images_max:rule}};
     window.ice={pickDocumentImage:async()=>structuredClone(image),request:async(method,p)=>{
       window.calls.push({method,p:structuredClone(p)});const row=window.rows[p.document_id];
+      if(method==='channels.accounts_list')return[channel];
+      if(method==='channels.drafts_list')return[window.platformDraft];
+      if(method==='channels.draft_get')return structuredClone(window.platformDraft);
+      if(method==='channels.draft_save'){
+        if(window.rejectPlatformSave)throw Error('拒绝平台稿保存');
+        const draft=window.platformDraft;
+        Object.assign(draft,p.fields,{revision:p.revision+1});
+        return structuredClone(draft);
+      }
       if(method==='jobs.get')return{job:{job_id:'job-owned',state:'completed'},article:{topic:'旧任务标题'},body:'旧任务原正文',
         runs:{old:{run_id:'old',filename:'example.py',stdout:'历史输出',stderr:'',exit_code:0,verdict:'ok',duration_ms:1}}};
       if(method==='articles.editor_draft_get')return{draft:{content:'旧编辑器尚未成版的内容'}};
@@ -279,6 +294,21 @@ async function run() {
     await page.getByText('已新建草稿',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.syncCalls.map(c=>[c.account_id,c.mode||'auto',Boolean(c.version_id)])),[['owned','auto',true],['owned','new',true]]);
     assert.equal(await page.getByRole('button',{name:'登记一次发布',exact:true}).isDisabled(),false,'a synced draft counts as a delivery');
+  });
+  await check('platform_sidebar_close_waits_for_save',async()=>{
+    await fresh();
+    await page.getByRole('button',{name:'手机预览与交付',exact:true}).click();
+    await page.getByRole('radio',{name:'小红书',exact:true}).click();
+    const platformTitle=page.getByLabel('平台稿标题',{exact:true});
+    await page.evaluate(()=>window.rejectPlatformSave=true);
+    await platformTitle.fill('收起前保存平台稿');
+    await page.getByRole('button',{name:'收起侧栏',exact:true}).click();
+    await page.getByText('当前平台稿尚未保存',{exact:true}).waitFor();
+    assert.equal(await platformTitle.inputValue(),'收起前保存平台稿');
+    await page.evaluate(()=>window.rejectPlatformSave=false);
+    await page.getByRole('button',{name:'手机预览与交付',exact:true}).first().click();
+    await platformTitle.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>window.platformDraft.title),'收起前保存平台稿');
   });
   assert.deepEqual(report.errors,[]);
 }

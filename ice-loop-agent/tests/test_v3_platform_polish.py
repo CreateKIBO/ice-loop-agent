@@ -12,12 +12,13 @@ from unittest import mock
 
 from PIL import Image
 
+from ice_agent.channels.common import STORE_IMAGES_MAX
 from ice_agent.channels.service import ChannelService
 from ice_agent.documents.schema import DocumentError
 from ice_agent.documents.service import DocumentService
 from ice_agent.domain.store import Store
 
-from tests.test_v3_platform_drafts import Fixture, para
+from tests.test_v3_platform_drafts import Fixture, para, png
 
 
 def card_png(size=(1080, 1440)) -> str:
@@ -96,6 +97,18 @@ class TestSplitAndSources(Fixture):
         self.assertEqual((code['excerpt'], code['in_body']), ('water(day=3)', True))
         self.assertIn(code['excerpt'], draft['body'])  # “略去”= 界面从正文删去这段原文
 
+    def test_card_source_preserves_code_indentation_and_marks_excerpts(self):
+        created = self.docs.create({'kind': 'blank', 'title': '图卡原文'})
+        code = '    first()  \n\n\tsecond()\n'
+        content = {'schema': 1, 'style': {}, 'doc': {'type': 'doc', 'content': [
+            {'type': 'codeBlock', 'content': [{'type': 'text', 'text': code}]}, para('章' * 4001)]}}
+        doc = created['document_id']
+        saved = self.docs.save_working({'document_id': doc, 'base_revision': 1, 'content': content})
+        draft = self.channels.draft_create({'document_id': doc, 'channel_id': self.alias()['channel_id'], 'base_revision': saved['revision']})
+        snippet, long_text = self.channels.source_paragraphs({'draft_id': draft['draft_id']})
+        self.assertEqual((snippet['text'], snippet['truncated']), (code, False))
+        self.assertEqual((long_text['text'], long_text['truncated']), ('章' * 4000, True))
+
     def test_card_import_is_a_derived_resource(self):
         card = self.channels.card_import({'data_url': card_png(), 'name': '标题封面卡', 'template': 'cover'})
         self.assertEqual((card['width'], card['height']), (1080, 1440))
@@ -104,6 +117,33 @@ class TestSplitAndSources(Fixture):
         for bad in ({'template': 'poster'}, {'data_url': 'data:image/jpeg;base64,AAAA'}, {'data_url': 'data:image/png;base64,@@'}):
             with self.assertRaises(DocumentError):
                 self.channels.card_import({'data_url': card_png(), 'template': 'text', **bad})
+
+    def test_card_sequence_survives_save_reopen_and_numbered_export(self):
+        doc, rev = self.tutorial()
+        for platform, height in (('xiaohongshu', 1440), ('douyin', 1920)):
+            with self.subTest(platform=platform):
+                draft = self.channels.draft_create({'document_id': doc, 'base_revision': rev, 'platform': platform,
+                                                    'channel_id': self.alias(platform=platform)['channel_id']})
+                self.assertEqual(draft['spec']['stored_images_max'], STORE_IMAGES_MAX)
+                cards, originals = [], []
+                for number, color in enumerate(('red', 'green', 'blue'), start=1):
+                    source = png(color, (1080, height))
+                    caption = f'步骤（{number}/3）'
+                    result = self.channels.card_import({'data_url': source, 'template': 'table', 'name': caption})
+                    cards.append({'resource_id': result['resource_id'], 'aspect': 'original', 'caption': caption})
+                    originals.append(base64.b64decode(source.split(',', 1)[1]))
+                self.channels.draft_save({'draft_id': draft['draft_id'], 'revision': draft['revision'],
+                                          'fields': {'images': cards + draft['images']}})
+                reopened = self.channels.draft_get({'draft_id': draft['draft_id']})
+                self.assertEqual(reopened['images'], cards + draft['images'])
+                self.assertEqual(reopened['body'], draft['body'])
+                folder = self.root / platform
+                self.channels.export_package({'draft_id': draft['draft_id'], 'revision': reopened['revision'],
+                                              'fingerprint': reopened['fingerprint'], 'destination': str(folder)})
+                files = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))['images'][:3]
+                self.assertEqual([f['position'] for f in files], [1, 2, 3])
+                self.assertEqual([f['resource_id'] for f in files], [c['resource_id'] for c in cards])
+                self.assertEqual([(folder / f['file']).read_bytes() for f in files], originals)
 
 
 class TestEngineeringAcceptance(Fixture):
@@ -141,15 +181,15 @@ class TestEngineeringAcceptance(Fixture):
                                 (document_id, rendered['version_id']))
         self.store.conn.commit()
         self.store.close()
-        with closing(sqlite3.connect(self.runtime / 'app.db')) as db:  # 合成 v30 旧库：去掉 31–34 的表与记录
-            for table in ('platform_rule_overrides', 'platform_field_tests', 'platform_proposals', 'platform_publications',
+        with closing(sqlite3.connect(self.runtime / 'app.db')) as db:  # 合成 v30 旧库：去掉 31 及之后的表与记录
+            for table in ('platform_split_receipts', 'douyin_handoffs', 'platform_rule_overrides', 'platform_field_tests', 'platform_proposals', 'platform_publications',
                           'platform_deliveries', 'platform_drafts', 'channel_accounts'):
                 db.execute(f'DROP TABLE {table}')
             db.execute('DELETE FROM schema_migrations WHERE version>=31')
             db.execute('PRAGMA user_version=30')
             db.commit()
         self.store = Store(self.runtime / 'app.db')  # 重新打开即升级
-        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 34)
+        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 38)
         docs = DocumentService(self.service, self.store, self.account)
         channels = ChannelService(self.service, self.store, self.account)
         self.assertEqual(docs.publications({'document_id': document_id})[0]['delivery_id'], exported['delivery_id'])

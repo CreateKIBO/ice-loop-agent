@@ -244,6 +244,10 @@ function registerIPC() {
     if(selected.canceled)return null;
     return selected.filePaths[0];
   });
+  require('./package-verification.cjs').installPackageVerification({
+    ipcMain, assertSender, request,
+    selectDirectory: () => dialog.showOpenDialog(window, { title: '选择要复核的图文包文件夹', properties: ['openDirectory'] }),
+  });
   // 可信导出（R13）：目录必须由用户在系统对话框中选择——该绝对路径即短期批准引用；
   // Python 端 articles.export_bundle 仍会再次校验绝对/非C/链接/占用。
   ipcMain.handle('ice:choose-export-dir',async event => {

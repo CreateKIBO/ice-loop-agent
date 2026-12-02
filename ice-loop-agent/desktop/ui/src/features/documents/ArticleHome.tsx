@@ -192,7 +192,7 @@ export function ArticleHome() {
       {view === "calendar" && <ArticleCalendar documents={list.data?.documents ?? []} />}
       {view === "suggestions" && <SuggestionsView />}
       {(view === "list" || view === "trash") && <>
-      <BatchBar view={view} selected={selected} all={(list.data?.documents ?? []).map(d => d.document_id)}
+      <BatchBar key={account} filtered={Boolean(query.trim() || deferred)} view={view} selected={selected} all={(list.data?.documents ?? []).map(d => d.document_id)}
                 onSelect={setSelected} />
       {list.isLoading && <SkeletonRows rows={6} height={18} />}
       {list.error && <ErrorNote error={list.error} onRetry={() => list.refetch()} retryLabel="重新读取文章" />}
@@ -239,7 +239,7 @@ export function ArticleHome() {
 }
 
 /** P2 批量整理：移入回收站/恢复、设系列/清除系列、设计划日期/清除；一次最多 200 篇，整批成功或整批不改。 */
-function BatchBar({ view, selected, all, onSelect }: { view: "list" | "trash"; selected: Set<string>; all: string[]; onSelect: (next: Set<string>) => void }) {
+function BatchBar({ view, filtered, selected, all, onSelect }: { filtered: boolean; view: "list" | "trash"; selected: Set<string>; all: string[]; onSelect: (next: Set<string>) => void }) {
   const account = useCurrentAccount();
   const [busy, setBusy] = React.useState(false);
   const [series, setSeries] = React.useState("");
@@ -270,8 +270,8 @@ function BatchBar({ view, selected, all, onSelect }: { view: "list" | "trash"; s
           <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={busy} onClick={() => setForever([...selected])}>永久删除</Button>
         </>}
         <span style={{ flex: 1 }} />
-        <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={busy} onClick={() => setForever("all")}>清空回收站</Button>
-        <DeleteForeverDialog target={forever} count={forever === "all" ? all.length : forever?.length ?? 0}
+        {!filtered && <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={busy} onClick={() => setForever("all")}>清空回收站</Button>}
+        <DeleteForeverDialog target={forever}
           onClose={() => setForever(null)} onDone={() => onSelect(new Set())} />
       </>}
       {selected.size > 0 && view !== "trash" && <>
@@ -329,13 +329,14 @@ function DocumentRow({ item, trashed, selected, onSelect }: { item: DocumentSumm
           {item.series && <span className="ice-doc-chip">{item.series}{item.episode ? `·${item.episode}` : ""}</span>}
           <span>{item.word_count} 字 · {item.images} 图 · {trashed && item.trashed_at ? `移入回收站于 ${formatTime(item.trashed_at)}` : formatTime(item.updated_at)}</span>
         </span>
+        {trashed && item.delete_reason && <span className="ice-doc-muted">{item.delete_reason}</span>}
       </button>
       <div className="ice-doc-row-card__actions">
         {busy ? <Spinner size={12} /> : trashed
           ? <>
             <Button size="sm" variant="ghost" onClick={() => void act("documents.untrash", "已恢复文章")}>恢复</Button>
-            <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={item.published || state === "running"}
-              title={item.published ? "已登记发布的文章保留发布记录；先在发布记录里撤回登记才能永久删除" : "永久删除，不能恢复"}
+            <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={Boolean(item.delete_reason) || item.published || state === "running"}
+              title={item.delete_reason || "永久删除，不能恢复"}
               onClick={() => setForever(true)}>永久删除</Button>
           </>
           : <>
@@ -343,7 +344,7 @@ function DocumentRow({ item, trashed, selected, onSelect }: { item: DocumentSumm
             <Button size="sm" variant="ghost" className="ice-doc-danger-text" disabled={state === "running"}
               title={state === "running" ? "AI 初稿生成完成后才能删除" : "移入回收站，可以恢复"} onClick={() => void trash()}>删除</Button>
           </>}
-        <DeleteForeverDialog target={forever ? [item.document_id] : null} count={1} onClose={() => setForever(false)} />
+        <DeleteForeverDialog target={forever ? [item.document_id] : null} onClose={() => setForever(false)} />
       </div>
     </div>
   );

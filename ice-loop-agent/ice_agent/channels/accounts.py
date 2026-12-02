@@ -56,24 +56,34 @@ class AccountsMixin:
         with self.store.transaction():
             if channel_id:
                 # 改名不重绑历史：交付快照里保留当时的别名。
-                self._channel(channel_id, active=False)
+                current = self._channel(channel_id, active=False)
+                if 'note' not in params:
+                    note = current['note']
                 self.conn.execute('UPDATE channel_accounts SET display_name=?, note=?, updated_at=? WHERE channel_id=? AND account_id=?',
                                   (name.strip(), note.strip(), now, channel_id, self.account_id))
             else:
                 platform = self._platform(params.get('platform'))
-                count = self.conn.execute("SELECT COUNT(*) FROM channel_accounts WHERE account_id=? AND platform=? AND state='active'",
-                                          (self.account_id, platform)).fetchone()[0]
-                if count >= 20:
-                    raise DocumentError('同一平台最多 20 个账号别名')
+                self._check_channel_capacity(platform)
                 channel_id = new_id('chan')
                 self.conn.execute('INSERT INTO channel_accounts VALUES (?,?,?,?,?,?,?,?,?)',
                                   (channel_id, self.account_id, platform, name.strip(), note.strip(), '[]', 'active', now, now))
         return self._channel(channel_id, active=False)
 
+    def _check_channel_capacity(self, platform: str) -> None:
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM channel_accounts WHERE account_id=? AND platform=? AND state='active'",
+            (self.account_id, platform)).fetchone()[0]
+        if count >= 20:
+            raise DocumentError('同一平台最多 20 个有效账号别名，请先停用一个')
+
     def account_archive(self, params: dict) -> dict:
-        channel = self._channel(params.get('channel_id'), active=False)
         state = 'active' if params.get('restore') else 'archived'
         with self.store.transaction():
+            channel = self._channel(params.get('channel_id'), active=False)
+            if channel['state'] == state:
+                return channel
+            if state == 'active':
+                self._check_channel_capacity(channel['platform'])
             self.conn.execute('UPDATE channel_accounts SET state=?, updated_at=? WHERE channel_id=? AND account_id=?',
                               (state, now_iso(), channel['channel_id'], self.account_id))
-        return self._channel(channel['channel_id'], active=False)
+            return self._channel(channel['channel_id'], active=False)

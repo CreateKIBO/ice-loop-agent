@@ -10,6 +10,8 @@ import base64
 import io
 import json
 import unittest
+from contextlib import closing, contextmanager
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from PIL import Image
@@ -101,6 +103,30 @@ class TestDerive(unittest.TestCase):
         self.assertIsNone(common.crop_box(10, 10, 'original'))
 
 
+class TestSaveReceipt(Fixture):
+    def test_acknowledges_own_revision_after_competing_commit(self):
+        doc, revision = self.tutorial()
+        draft = self.channels.draft_create({'document_id': doc, 'base_revision': revision,
+                                           'channel_id': self.alias()['channel_id']})
+        ref = {'draft_id': draft['draft_id']}
+        transaction = self.store.transaction
+        with closing(Store(self.runtime / 'app.db')) as second:
+            peer = ChannelService(self.service, second, self.account)
+
+            @contextmanager
+            def commit_then_peer_writes():
+                with transaction():
+                    yield
+                peer.draft_save({**ref, 'revision': 2, 'fields': {'title': '另一窗口的标题'}})
+
+            with patch.object(self.store, 'transaction', commit_then_peer_writes):
+                ack = self.channels.draft_save({**ref, 'revision': 1, 'fields': {'title': '本次写入'}})
+        self.assertEqual((ack['revision'], ack['title']), (2, '本次写入'))
+        conflict = self.channels.draft_save({**ref, 'revision': ack['revision'], 'fields': {'title': '回执期间继续输入'}})
+        self.assertTrue(conflict['conflict'])
+        self.assertEqual((conflict['server']['revision'], conflict['server']['title']), (3, '另一窗口的标题'))
+
+
 class TestXiaohongshuNote(Fixture):
     def test_four_image_note_end_to_end(self):
         document_id, revision = self.tutorial()
@@ -163,7 +189,8 @@ class TestXiaohongshuNote(Fixture):
         self.assertEqual(record['delivery_id'], exported['delivery_id'])
         versions = self.docs.versions({'document_id': document_id})
         used = next(v for v in versions if v['version_id'] == draft['source_version_id'])
-        self.assertEqual(used['platform_uses'], [{'platform': 'xiaohongshu', 'channel_name': '香草日记', 'published': True}])
+        self.assertEqual(used['platform_uses'], [{'platform': 'xiaohongshu', 'channel_name': '香草日记', 'channel_id': main['channel_id'],
+                                                 'published': True, 'deliveries': 1, 'platform_confirmed': False}])
         self.assertFalse(used['published'])  # 公众号发布登记不受影响
         # 已登记作品的文章不能被永久删除
         self.docs.trash({'document_id': document_id})
@@ -376,6 +403,46 @@ class TestRpc(unittest.TestCase):
         from ice_agent.desktop_service import HEAVY_METHODS
         self.assertIsNotNone(dispatch_handlers(SimpleNamespace(), 'channels.draft_get', {}))
         self.assertIn('channels.export_package', HEAVY_METHODS)
+
+
+class TestSamePlatformCopy(Fixture):
+    def test_copy_keeps_saved_content_but_starts_new_delivery_history(self):
+        doc, rev = self.tutorial()
+        primary, alternate = self.alias('主号'), self.alias('副号')
+        origin = self.channels.draft_create({'document_id': doc, 'base_revision': rev, 'channel_id': primary['channel_id']})
+        pictures = [dict(i, aspect='3:4', caption='按原稿图序') for i in reversed(origin['images'])]
+        saved = self.channels.draft_save({**origin, 'fields': {
+            'title': '作者改稿', 'body': '完整保留的正文', 'topics': ['香草'], 'images': pictures}})
+        self.channels.delivery_record({**saved, 'kind': 'copy_text'})
+        self.channels.publication_register({'draft_id': saved['draft_id']})
+        args = {'document_id': doc, 'channel_id': alternate['channel_id'], 'from_draft_id': saved['draft_id']}
+        with self.assertRaisesRegex(DocumentError, '起点稿件已更新'):
+            self.channels.draft_create({**args, 'from_draft_revision': origin['revision']})
+        copied = self.channels.draft_create({**args, 'from_draft_revision': saved['revision']})
+        for field in ('title', 'body', 'topics', 'images', 'source_version_id', 'edited'):
+            self.assertEqual(copied[field], saved[field])
+        self.assertEqual((copied['revision'], copied['channel_id']), (1, alternate['channel_id']))
+        self.assertNotEqual(copied['draft_id'], saved['draft_id'])
+        self.assertEqual(copied['deliveries'], [])
+        self.assertEqual(copied['publications'], [])
+        self.channels.draft_save({**copied, 'fields': {'body': '副号自己的正文'}})
+        self.assertEqual(self.channels.draft_get(saved)['body'], saved['body'])
+
+    def test_origin_changes_during_preparation_reject_insertion(self):
+        doc, rev = self.tutorial()
+        account = self.alias()
+        origin = self.channels.draft_create({'document_id': doc, 'base_revision': rev, 'channel_id': account['channel_id']})
+        usable = self.channels._usable
+
+        def prepare(derived):
+            self.channels.draft_archive(origin)
+            return usable(derived)
+
+        with patch.object(self.channels, '_usable', prepare):
+            with self.assertRaisesRegex(DocumentError, '起点稿件已更新或归档'):
+                self.channels.draft_create({'document_id': doc, 'channel_id': account['channel_id'],
+                                            'from_draft_id': origin['draft_id'], 'from_draft_revision': origin['revision']})
+        self.assertEqual(self.channels.drafts_list({'document_id': doc}), [])
 
 
 if __name__ == '__main__':

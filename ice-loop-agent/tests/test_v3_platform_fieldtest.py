@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+from ice_agent.application.channels import ChannelsHandler
 
 from ice_agent.channels.fieldtest import FieldTests
 from ice_agent.channels.service import ChannelService
@@ -74,6 +78,69 @@ class TestFieldTests(Fixture):
             other.save({'record_id': record['record_id'], 'notes': 'x'})
         with self.assertRaises(DocumentError):
             other.report({'document_id': document_id})
+
+    def test_explicit_delivery_resumes_existing_checklist_across_connections(self):
+        doc, draft = self._delivered()
+        draft_id = draft['draft_id']
+        older = self.channels._deliveries(draft_id)[0]
+        newer_id = self.channels.delivery_record({**draft, 'kind': 'copy_text'})['delivery_id']
+        newer = self.channels._deliveries(draft_id)[0]
+        self.assertEqual(older['fingerprint'], newer['fingerprint'])
+        args = {'draft_id': draft_id, 'delivery_id': older['delivery_id']}
+        self.service._account = lambda: self.account
+        handler = ChannelsHandler(self.service)
+        together = Barrier(2)
+
+        def start(_):
+            together.wait(timeout=5)
+            return handler.handle('channels.field_test_create', args)
+
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.map(start, range(2))
+        self.assertEqual(first['record_id'], second['record_id'])
+        self.assertEqual(len(self.field.list({'draft_id': draft_id})), 1)
+        note = '原交付的核对结果'
+        self.field.save({'record_id': first['record_id'], 'notes': note})
+        self.assertEqual(self.field.create(args)['notes'], note)
+        other = self.field.create({**args, 'delivery_id': newer_id})
+        self.assertNotEqual(other['record_id'], first['record_id'])
+        self.assertEqual(other['notes'], '')
+        report = self.field.report({'record_id': first['record_id']})['markdown']
+        self.assertIn(older['delivery_id'], report)
+        self.assertIn(note, report)
+        self.assertNotIn(newer_id, report)
+        _, unrelated = self._delivered(document_id=doc, revision=None)
+        for patch in ({'draft_id': unrelated['draft_id']}, {'delivery_id': []}, {'delivery_id': ''}):
+            with self.assertRaises(DocumentError):
+                self.field.create({**args, **patch})
+        self.account = {'id': 'acct-b'}
+        with self.assertRaises(DocumentError):
+            handler.handle('channels.field_test_create', args)
+
+    def test_resumes_paginated_delivery_outside_recent_checklists(self):
+        _, draft = self._delivered()
+        draft_id = draft['draft_id']
+        original = self.channels._deliveries(draft_id)[0]
+        args = {'draft_id': draft_id, 'delivery_id': original['delivery_id']}
+        saved = self.field.create(args)
+        self.field.save({'record_id': saved['record_id'], 'notes': '历史实测记录'})
+        for _ in range(30):
+            delivery_id = self.channels.delivery_record({**draft, 'kind': 'copy_text'})['delivery_id']
+            self.field.create({**args, 'delivery_id': delivery_id})
+
+        self.service._account = lambda: self.account
+        rpc = ChannelsHandler(self.service).handle
+        current = rpc('channels.draft_get', {'draft_id': draft_id})
+        self.assertNotIn(original['delivery_id'], {item['delivery_id'] for item in current['deliveries']})
+        self.assertNotIn(saved['record_id'], {row['record_id'] for row in self.field.list(args)})
+        first = rpc('channels.draft_deliveries', {'draft_id': draft_id})
+        older = rpc('channels.draft_deliveries', {'draft_id': draft_id, 'before': first['next_cursor']})
+        self.assertEqual(older['items'], [original])
+        resumed = rpc('channels.field_test_create', args)
+        self.assertEqual(resumed['record_id'], saved['record_id'])
+        self.assertEqual(resumed['notes'], '历史实测记录')
+        self.assertEqual(resumed['snapshot']['fingerprint'], first['items'][0]['fingerprint'])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM platform_field_tests').fetchone()[0], 31)
 
     def test_two_platform_report_lists_reuse_and_rework(self):
         document_id, note = self._delivered()

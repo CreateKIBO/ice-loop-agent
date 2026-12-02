@@ -1,62 +1,110 @@
-// 平台规则：产品建议 / 必需 / 后台实测（可按账号），注明来源与核验日期。
+// Edit measured overrides by their stored scope, independently of the effective rule.
 import * as React from "react";
-
 import { Button, Input } from "../../../components/ui";
-import { toast } from "../../../components/toast";
+import { accountStore } from "../../../data/client";
 import { docRpc } from "../documentsApi";
-import { type PlatformDraft } from "./api";
+import type { PlatformDraft } from "./api";
+import { useAlive } from "./shared";
 
-type RuleRow = { value: number; kind: "hint" | "required" | "measured"; source: string; checked: string; hard?: boolean; scope?: string };
+type Scope = "all" | "channel";
+type Override = { value: number; hard: boolean; note: string; checked_at: string };
+type Overrides = Record<Scope, Record<string, Override>>;
+type RuleRow = { value: number; kind: "hint" | "required" | "measured"; source: string; checked: string; hard?: boolean };
 const RULE_LABEL: Record<string, string> = { title_max: "标题字数", body_max: "正文/描述字数（含话题）", images_max: "图片张数",
   images_min: "最少图片", topics_max: "话题个数", caption_max: "逐图说明字数" };
-const KIND_LABEL: Record<string, string> = { hint: "产品建议", required: "必需", measured: "后台实测" };
-/** 平台规则：区分产品建议 / 必需 / 后台实测，注明来源与核验日期；作者可记录实测值（可只用于当前账号）。 */
+const KIND_LABEL = { hint: "产品建议", required: "必需", measured: "后台实测" };
+const SCOPES: Scope[] = ["all", "channel"];
+
 export function RulesPanel({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
-  const [editing, setEditing] = React.useState<string | null>(null);
+  const [owner] = React.useState(accountStore.get);
+  const alive = useAlive();
+  const isHere = React.useCallback(() => alive.current && accountStore.get() === owner, [alive, owner]);
+  const [open, setOpen] = React.useState(false);
+  const [data, setData] = React.useState<{overrides: Overrides; rules: Record<string, RuleRow>}>();
+  const [editing, setEditing] = React.useState<{key: string; scope: Scope; expected: Override | null} | null>(null);
   const [value, setValue] = React.useState("");
-  const [scope, setScope] = React.useState<"all" | "channel">("channel");
   const [hard, setHard] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const rules = draft.rules as unknown as Record<string, RuleRow>;
-  const save = async (key: string, remove = false, scopeOverride?: "all" | "channel") => {
-    const which = scopeOverride ?? scope;
-    setBusy(true);
+  const [error, setError] = React.useState("");
+  const lock = React.useRef(false);
+  const overrides = data?.overrides;
+  const rules: Record<string, RuleRow> = data?.rules ?? draft.rules;
+  const label = (scope: Scope) => scope === "all" ? "平台通用" : "此账号专属";
+  const load = React.useCallback(async () => {
+    const result = await docRpc<{overrides: Overrides; rules: Record<string, RuleRow>}>("channels.rules_get", {
+      account_id: owner, platform: draft.platform, channel_id: draft.channel_id,
+    });
+    if (isHere()) setData(result);
+  }, [owner, draft.platform, draft.channel_id, isHere]);
+  const refresh = React.useCallback(async () => {
+    setError("");
+    try { await load(); }
+    catch (problem) { if (isHere()) setError((problem as Error).message); }
+  }, [load, isHere]);
+  React.useEffect(() => { if (open) void refresh(); }, [open, refresh]);
+
+  const save = async (key: string, scope: Scope, expected: Override | null, remove: boolean) => {
+    if (!isHere() || lock.current) return;
+    lock.current = true; setBusy(true); setError("");
     try {
-      await docRpc("channels.rules_save", { platform: draft.platform, channel_id: which === "channel" ? draft.channel_id : "", key,
+      await docRpc("channels.rules_save", { account_id: owner, platform: draft.platform,
+        channel_id: scope === "channel" ? draft.channel_id : "", key, expected_override: expected,
         value: remove ? null : Number(value), hard, note: note.trim() });
-      setEditing(null); onChanged();
-      toast.success({ title: remove ? "已删除实测值" : "已记录后台实测值", detail: "检查结果与快照指纹已按新规则更新。" });
-    } catch (problem) { toast.error({ title: "没有保存", detail: (problem as Error).message }); }
-    finally { setBusy(false); }
+      if (!isHere()) return;
+      setEditing(null);
+      onChanged();
+      await load();
+    } catch (problem) {
+      if (!isHere()) return;
+      setEditing(null);
+      onChanged();
+      await load().catch(() => undefined);
+      if (isHere()) setError((problem as Error).message);
+    } finally {
+      lock.current = false;
+      if (isHere()) setBusy(false);
+    }
   };
-  return <details className="ice-platform-section">
+  const begin = (key: string, scope: Scope, record: Override | null, effective: RuleRow) => {
+    setEditing({key, scope, expected: record});
+    setValue(String(record?.value ?? effective.value));
+    setHard(record?.hard ?? false);
+    setNote(record?.note ?? "");
+  };
+
+  return <details className="ice-platform-section" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>平台规则与实测值</summary>
-    <p className="ice-doc-muted">产品建议来自公开资料、未实测，只提示不阻断；记录后台实测值后按实测提示，标为“硬限制”的实测值超出时会阻断导出。</p>
-    <table className="ice-compat__table ice-platform-field__table">
-      <thead><tr><th>规则</th><th>值</th><th>来源</th></tr></thead>
+    <p className="ice-doc-muted">账号专属值优先于平台通用值。标为硬限制的实测值超出时会阻断导出。</p>
+    {open && error && <div role="alert"><span>{error}</span> <Button size="sm" disabled={busy} onClick={() => void refresh()}>刷新规则</Button></div>}
+    {open && !overrides && !error && <p role="status">正在读取实测值…</p>}
+    {open && <table className="ice-compat__table ice-platform-field__table">
+      <thead><tr><th>规则</th><th>生效值</th><th>实测值</th></tr></thead>
       <tbody>{Object.entries(rules).map(([key, rule]) => <React.Fragment key={key}>
-        <tr><th scope="row">{RULE_LABEL[key] ?? key}<span>{KIND_LABEL[rule.kind]}{rule.hard ? " · 硬限制" : ""}</span></th>
-          <td>{rule.value}</td>
-          <td><span className="ice-doc-muted">{rule.source}{rule.checked ? ` · ${rule.checked.slice(0, 10)}` : ""}</span>
-            {rule.kind !== "required" && <div className="ice-doc-row">
-              <button type="button" className="ice-link-btn" onClick={() => { setEditing(key); setValue(String(rule.value)); setHard(Boolean(rule.hard)); setNote(""); }}>记录实测值</button>
-              {rule.kind === "measured" && <button type="button" className="ice-link-btn" disabled={busy}
-                onClick={() => void save(key, true, rule.scope === "全部账号" ? "all" : "channel")}>删除实测值</button>}
-            </div>}</td></tr>
-        {editing === key && <tr><td colSpan={3}><div className="ice-doc-form">
-          <div className="ice-doc-row">
-            <Input type="number" min={1} value={value} onChange={event => setValue(event.target.value)} aria-label={`${RULE_LABEL[key] ?? key} 实测值`} />
-            <select value={scope} onChange={event => setScope(event.target.value as "all" | "channel")} aria-label="适用账号">
-              <option value="channel">只用于「{draft.channel.display_name}」</option><option value="all">{draft.platform_label}全部账号</option></select>
-          </div>
-          <label className="ice-platform-check"><input type="checkbox" checked={hard} onChange={event => setHard(event.target.checked)} />硬限制（超出时阻断导出）</label>
-          <Input value={note} maxLength={200} placeholder="说明：在哪里测的、后台怎么表现" onChange={event => setNote(event.target.value)} aria-label="实测说明" />
-          <div className="ice-doc-row"><Button size="sm" variant="primary" loading={busy} disabled={!/^\d+$/.test(value) || Number(value) < 1}
-            onClick={() => void save(key)}>保存实测值</Button><Button size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button></div>
+        <tr><th scope="row">{RULE_LABEL[key] ?? key}</th>
+          <td>{rule.value} · {KIND_LABEL[rule.kind]}{rule.hard ? " · 硬限制" : ""}
+            <div className="ice-doc-muted">{rule.source}{rule.checked ? ` · ${rule.checked.slice(0, 10)}` : ""}</div></td>
+          <td>{rule.kind !== "required" && overrides && SCOPES.map(scope => {
+            const record = overrides[scope][key] ?? null;
+            return <div key={scope} className="ice-doc-row">
+              <span>{label(scope)} · {record ? `${record.value}${record.hard ? "（硬限制）" : ""} · ${record.checked_at.slice(0, 10)}` : "未设置"}</span>
+              <button type="button" className="ice-link-btn" disabled={busy} onClick={() => begin(key, scope, record, rule)}>编辑{label(scope)}</button>
+              {record && <button type="button" className="ice-link-btn" disabled={busy}
+                onClick={() => void save(key, scope, record, true)}>删除{label(scope)}</button>}
+            </div>;
+          })}</td></tr>
+        {editing?.key === key && <tr><td colSpan={3}><div className="ice-doc-form">
+          <strong>{RULE_LABEL[key] ?? key} · {label(editing.scope)}</strong>
+          <Input type="number" min={1} max={100000} disabled={busy} value={value} onChange={event => setValue(event.target.value)}
+            aria-label={`${RULE_LABEL[key] ?? key} 实测值`} />
+          <label className="ice-platform-check"><input type="checkbox" checked={hard} disabled={busy} onChange={event => setHard(event.target.checked)} />硬限制（超出时阻断导出）</label>
+          <Input value={note} maxLength={200} disabled={busy} onChange={event => setNote(event.target.value)} aria-label="实测说明" />
+          <div className="ice-doc-row"><Button size="sm" variant="primary" loading={busy} disabled={busy || !/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 100000}
+            onClick={() => void save(key, editing.scope, editing.expected, false)}>保存实测值</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>取消</Button></div>
         </div></td></tr>}
       </React.Fragment>)}</tbody>
-    </table>
+    </table>}
     <p className="ice-doc-muted">规则版本：{draft.rules_version}</p>
   </details>;
 }

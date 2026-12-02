@@ -34,7 +34,7 @@ export type DocumentSummary = {
   id: string; document_id: string; kind: "document"; title: string; origin: Origin; origin_ref: string;
   series: string | null; episode: number | null; lifecycle: "active" | "trashed"; generation_state: GenerationState;
   updated_at: string; created_at: string; trashed_at: string | null; summary: string; word_count: number;
-  images: number; published: boolean; drafted?: boolean; source_label: string;
+  images: number; published: boolean; drafted?: boolean; delete_reason?: string; source_label: string;
   variant?: "A" | "B" | null; variant_group?: string | null; cover_resource_id?: string | null; planned_date?: string | null;
 };
 export type LegacyItem = {
@@ -47,8 +47,8 @@ export type VersionSummary = {
   version_id: string; parent_version_id: string | null; content_hash: string; title: string;
   producer: "user" | "autosave" | "checkpoint" | "restore" | "import" | "legacy" | "ai" | "delivery" | "convert";
   note: string; created_at: string; word_count: number; images: number; published: boolean;
-  /** v3.29：这个版本被哪些平台稿交付过（平台 + 账号别名）。 */
-  platform_uses?: Array<{ platform: string; channel_name: string; published: boolean }>;
+  platform_uses?: Array<{ platform: string; channel_id: string; channel_name: string; deliveries: number;
+    published: boolean; platform_confirmed: boolean }>;
 };
 export type PublicationRecord = {
   record_id: string; document_id: string; version_id: string; delivery_id: string | null; url: string;

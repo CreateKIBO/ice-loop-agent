@@ -281,3 +281,45 @@ def _platform_rule_overrides(conn: sqlite3.Connection) -> None:
         " value INTEGER NOT NULL, hard INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', checked_at TEXT NOT NULL,"
         " updated_at TEXT NOT NULL, PRIMARY KEY(account_id, platform, channel_id, rule_key))"
     )
+
+
+@migration(35, "抖音 H5 交接操作、导出快照与核对证据")
+def _douyin_handoffs(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE douyin_handoffs (
+            op_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, document_id TEXT NOT NULL,
+            draft_id TEXT NOT NULL, delivery_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+            channel_name TEXT NOT NULL, fingerprint TEXT NOT NULL, subject_id TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('starting','waiting','handed_off','cancelling',
+                'needs_check','cancelled','expired','published')),
+            reason TEXT NOT NULL DEFAULT '', handed_at TEXT, receipt_id TEXT NOT NULL DEFAULT '', work_id TEXT NOT NULL DEFAULT '',
+            revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
+            UNIQUE(account_id, channel_id, fingerprint)
+        )
+    """)
+    conn.execute("CREATE INDEX idx_handoff_history ON douyin_handoffs(account_id,draft_id)")
+
+
+@migration(36, "平台图文包导出时的文件摘要与字节数")
+def _platform_package_evidence(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE platform_deliveries ADD COLUMN package_evidence_json TEXT")
+
+
+@migration(37, "平台稿创建请求与结果对应，支持安全重试")
+def _platform_draft_requests(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE platform_drafts ADD COLUMN creation_request_id TEXT")
+    conn.execute("ALTER TABLE platform_drafts ADD COLUMN creation_request_hash TEXT")
+    conn.execute("CREATE UNIQUE INDEX idx_platform_draft_request ON platform_drafts(account_id, creation_request_id)"
+                 " WHERE creation_request_id IS NOT NULL")
+
+
+@migration(38, "拆篇确认回执：记录一次确认创建的子稿")
+def _platform_split_receipts(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE platform_split_receipts (
+            account_id TEXT NOT NULL, document_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+            plan_id TEXT NOT NULL, base_revision INTEGER NOT NULL, created_json TEXT NOT NULL,
+            PRIMARY KEY (account_id, draft_id, plan_id)
+        )
+    """)
+    conn.execute("CREATE INDEX idx_platform_split_document ON platform_split_receipts(account_id, document_id)")

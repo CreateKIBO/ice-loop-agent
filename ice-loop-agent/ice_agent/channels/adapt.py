@@ -37,6 +37,14 @@ def release(proposal_id: str) -> None:
         _ACTIVE.pop(proposal_id, None)
 
 
+def recover_platform_adaptations(store: Any) -> None:
+    """Called once on sidecar startup, before accepting RPCs or dispatching work."""
+    with store.transaction():
+        store.conn.execute(
+            "UPDATE platform_proposals SET status='failed', error=?, finished_at=? WHERE status='generating'",
+            ('改编因应用重启而中断，可重新发起', now_iso()))
+
+
 def numbers(text: str) -> set[str]:
     return {m.group(0).rstrip('%％') for m in _NUMBER.finditer(text or '')}
 
@@ -87,42 +95,24 @@ class PlatformAdapt:
         draft = self.channels._row(params.get('draft_id'))
         rows = self.conn.execute('SELECT proposal_id FROM platform_proposals WHERE account_id=? AND draft_id=?'
                                  ' ORDER BY created_at DESC, rowid DESC LIMIT 10', (self.account['id'], draft['draft_id'])).fetchall()
-        self._reconcile(draft['draft_id'])
         return [self._view(self._row(r['proposal_id']), draft) for r in rows]
 
     def get(self, params: dict) -> dict:
         return self._view(self._row(params.get('proposal_id')))
 
-    def _reconcile(self, draft_id: str) -> None:
-        """重启后不在本进程里的“生成中”建议如实标为中断，不会一直转圈。"""
-        rows = self.conn.execute("SELECT proposal_id FROM platform_proposals WHERE account_id=? AND draft_id=? AND status='generating'",
-                                 (self.account['id'], draft_id)).fetchall()
-        with _ACTIVE_LOCK:
-            lost = [r['proposal_id'] for r in rows if r['proposal_id'] not in _ACTIVE]
-        for proposal_id in lost:
-            self._finish(proposal_id, error='生成已中断（应用重启或任务丢失），请重新发起')
-
     # ------------------------------------------------------------ start
     def start(self, params: dict) -> dict:
         draft = self.channels._row(params.get('draft_id'))
-        if draft['state'] != 'active':
-            raise DocumentError('平台稿已归档，请先恢复')
-        if params.get('revision') != draft['revision']:
-            raise DocumentError('平台稿还有未保存的修改，请稍候再试')
         spec = platforms.get(draft['platform'])
         fields = params.get('fields')
         allowed = FIELDS if draft['platform'] == 'douyin' else FIELDS[:3]
-        if not isinstance(fields, list) or not fields or not set(fields) <= set(allowed):
+        if not isinstance(fields, list) or not fields or any(f not in allowed for f in fields):
             raise DocumentError('请选择要改编的内容：' + '、'.join(FIELD_LABEL[f] if f != 'body' else spec.body_label for f in allowed))
         if 'captions' in fields and not draft['images']:
             raise DocumentError('还没有图片，无法写逐图说明')
         instruction = params.get('instruction') or ''
         if not isinstance(instruction, str) or len(instruction) > INSTRUCTION_MAX:
             raise DocumentError(f'改编要求最多 {INSTRUCTION_MAX} 字')
-        self._reconcile(draft['draft_id'])
-        if self.conn.execute("SELECT 1 FROM platform_proposals WHERE account_id=? AND draft_id=? AND status='generating'",
-                             (self.account['id'], draft['draft_id'])).fetchone():
-            raise DocumentError('这份平台稿已有一条改编建议正在生成，请稍候')
         version = self.channels.documents.docs.version(draft['document_id'], draft['source_version_id'])
         source = '\n\n'.join(p['text'] for p in common.read_blocks(version['content']) if p['type'] == 'text' and p['text'])
         base = self._base(draft)
@@ -136,6 +126,16 @@ class PlatformAdapt:
                                'captions': [{'position': n, 'caption': c['caption']} for n, c in enumerate(base['captions'], start=1)]}}
         proposal_id = new_id('padapt')
         with self.store.transaction():
+            # Recheck the frozen input after taking the writer lock. Preparing the
+            # source text above can overlap another window's save or start.
+            current = self.channels._row(draft['draft_id'])
+            if current['state'] != 'active':
+                raise DocumentError('平台稿已归档，请先恢复')
+            if params.get('revision') != draft['revision'] or current['revision'] != draft['revision']:
+                raise DocumentError('平台稿还有未保存的修改或已更新，请刷新后再试')
+            if self.conn.execute("SELECT 1 FROM platform_proposals WHERE account_id=? AND draft_id=? AND status='generating'",
+                                 (self.account['id'], draft['draft_id'])).fetchone():
+                raise DocumentError('这份平台稿已有一条改编建议正在生成，请稍候')
             self.conn.execute(
                 'INSERT INTO platform_proposals (proposal_id, account_id, draft_id, document_id, platform, base_revision, base_json,'
                 ' fields_json, instruction, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -242,8 +242,6 @@ class PlatformAdapt:
             if 'cancel' in type(error).__name__.lower():
                 message = '已取消'
             self._finish(proposal_id, error=message)
-        finally:
-            release(proposal_id)
 
     def _finish(self, proposal_id: str, *, result: dict | None = None, checks: dict | None = None, notes: str = '',
                 error: str = '', model_id: str = '', usage: dict | None = None) -> None:
@@ -258,13 +256,13 @@ class PlatformAdapt:
     # ------------------------------------------------------------ decide
     def cancel(self, params: dict) -> dict:
         proposal = self._row(params.get('proposal_id'))
+        with self.store.transaction():
+            self.conn.execute("UPDATE platform_proposals SET status='cancelled', error='已取消', finished_at=?"
+                              " WHERE proposal_id=? AND status='generating'", (now_iso(), proposal['proposal_id']))
         with _ACTIVE_LOCK:
             event = _ACTIVE.get(proposal['proposal_id'])
         if event:
             event.set()
-        with self.store.transaction():
-            self.conn.execute("UPDATE platform_proposals SET status='cancelled', error='已取消', finished_at=?"
-                              " WHERE proposal_id=? AND status='generating'", (now_iso(), proposal['proposal_id']))
         return self.get({'proposal_id': proposal['proposal_id']})
 
     def dismiss(self, params: dict) -> dict:

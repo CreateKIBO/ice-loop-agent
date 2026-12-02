@@ -180,25 +180,34 @@ class FieldTests:
         return [self._view(self._row(r['record_id'])) for r in rows]
 
     def create(self, params: dict) -> dict:
-        draft = self.channels._row(params.get('draft_id'))
-        query = 'SELECT * FROM platform_deliveries WHERE account_id=? AND draft_id=?'
-        args: list = [self.account_id, draft['draft_id']]
-        if params.get('delivery_id'):
-            query += ' AND delivery_id=?'
-            args.append(params['delivery_id'])
-        delivery = self.conn.execute(query + ' ORDER BY created_at DESC, rowid DESC LIMIT 1', args).fetchone()
-        if not delivery:
-            raise DocumentError('请先复制文案或导出图文包，再记录这一份在后台的表现')
-        snap = json.loads(delivery['snapshot_json'])
-        snapshot = {'delivery_kind': delivery['kind'], 'delivered_at': delivery['created_at'], 'fingerprint': delivery['fingerprint'],
-                    'draft_revision': delivery['draft_revision'], 'channel_name': snap.get('channel_name', ''),
-                    'title': snap.get('title', ''), 'title_chars': len(snap.get('title', '')),
-                    'body_chars': len(snap.get('body', '')), 'topics': len(snap.get('topics') or []), 'images': len(snap.get('images') or []),
-                    'cropped': sum(1 for i in snap.get('images') or [] if i.get('aspect') != 'original'),
-                    'rules_version': snap.get('rules_version', '')}
-        record_id = new_id('pft')
-        now = now_iso()
         with self.store.transaction():
+            draft = self.channels._row(params.get('draft_id'))
+            query = 'SELECT * FROM platform_deliveries WHERE account_id=? AND draft_id=?'
+            args: list = [self.account_id, draft['draft_id']]
+            delivery_id = params.get('delivery_id')
+            if 'delivery_id' in params:
+                if not isinstance(delivery_id, str) or not delivery_id:
+                    raise DocumentError('请选择有效的交付记录')
+                query += ' AND delivery_id=?'
+                args.append(delivery_id)
+            delivery = self.conn.execute(query + ' ORDER BY created_at DESC, rowid DESC LIMIT 1', args).fetchone()
+            if not delivery:
+                raise DocumentError('交付记录与平台稿不一致' if delivery_id else '请先复制文案或导出图文包，再记录这一份在后台的表现')
+            if delivery_id:
+                existing = self.conn.execute(
+                    'SELECT record_id FROM platform_field_tests WHERE account_id=? AND draft_id=? AND delivery_id=?'
+                    ' ORDER BY created_at DESC, rowid DESC LIMIT 1', (self.account_id, draft['draft_id'], delivery_id)).fetchone()
+                if existing:
+                    return self._view(self._row(existing['record_id']))
+            snap = json.loads(delivery['snapshot_json'])
+            snapshot = {'delivery_kind': delivery['kind'], 'delivered_at': delivery['created_at'], 'fingerprint': delivery['fingerprint'],
+                        'draft_revision': delivery['draft_revision'], 'channel_name': snap.get('channel_name', ''),
+                        'title': snap.get('title', ''), 'title_chars': len(snap.get('title', '')),
+                        'body_chars': len(snap.get('body', '')), 'topics': len(snap.get('topics') or []), 'images': len(snap.get('images') or []),
+                        'cropped': sum(1 for i in snap.get('images') or [] if i.get('aspect') != 'original'),
+                        'rules_version': snap.get('rules_version', '')}
+            record_id = new_id('pft')
+            now = now_iso()
             self.conn.execute('INSERT INTO platform_field_tests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                               (record_id, self.account_id, draft['document_id'], draft['draft_id'], draft['platform'],
                                delivery['channel_id'], delivery['delivery_id'], json.dumps(snapshot, ensure_ascii=False),
@@ -255,6 +264,7 @@ class FieldTests:
         label = platforms.get(view['platform']).label
         snap, env, nums = view['snapshot'], view['environment'], view['numbers']
         lines = [f"## {label} · {snap['channel_name']}（{'导出图文包' if snap['delivery_kind'] == 'export' else '复制文案'} {snap['delivered_at'][:16]}）", '',
+                 f"- 交付 ID：{view['delivery_id']} · 实测 ID：{view['record_id']}",
                  f"- 快照：第 {snap['draft_revision']} 版稿，指纹 {snap['fingerprint'][:12]}；标题 {snap['title_chars']} 字、"
                  f"{'作品描述' if view['platform'] == 'douyin' else '正文'} {snap['body_chars']} 字、话题 {snap['topics']} 个、"
                  f"图片 {snap['images']} 张（裁切 {snap['cropped']} 张）；规则 {snap['rules_version']}",

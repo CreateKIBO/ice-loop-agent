@@ -1,5 +1,9 @@
 // v3.29/v3.30 多平台图文（小红书图文笔记、抖音图集）：channels.* 的类型。后端负责账号归属、修订号与快照指纹校验。
 export type Platform = "xiaohongshu" | "douyin";
+export const HANDOFF_LABELS = {
+  starting: "交接中", waiting: "等待交接", handed_off: "已交给平台（H5 交接）", cancelling: "取消确认中",
+  needs_check: "结果待核对", cancelled: "已取消", expired: "已过期", published: "平台已确认发布",
+};
 export type Aspect = "original" | "9:16" | "3:4" | "1:1" | "4:3";
 export const ASPECTS: Array<{ value: Aspect; label: string; ratio?: string }> = [
   { value: "original", label: "原图" }, { value: "9:16", label: "9:16 全屏", ratio: "9 / 16" }, { value: "3:4", label: "3:4 竖图", ratio: "3 / 4" },
@@ -14,7 +18,7 @@ export const PLATFORM_INFO: Record<Platform, { label: string; bodyLabel: string;
     intro: "生成时会先保存当前编辑并冻结为一个版本：作品描述取摘要或开头段落，图片按原文顺序并带逐图说明，不调用模型；可改顺序讲清操作过程。" },
 };
 export type PlatformSpec = { key: Platform; label: string; aspects: Aspect[]; preview_ratio: string; body_label: string; caption_hint: string;
-  creator_url: string; rules_version: string };
+  creator_url: string; rules_version: string; stored_images_max: number; stored_body_max: number; stored_topics_max: number; stored_topic_max: number };
 
 export type ChannelAccount = {
   channel_id: string; platform: Platform; display_name: string; note: string; state: "active" | "archived";
@@ -54,7 +58,7 @@ export type DraftSummary = {
 };
 export type SaveResult = PlatformDraft | { conflict: true; message: string; server: PlatformDraft };
 export type SourceCompare = {
-  draft_id: string; revision: number; version_id: string; version_created_at: string; same_source: boolean;
+  comparison_id: string; draft_id: string; revision: number; version_id: string; version_created_at: string; same_source: boolean;
   candidate: { title: string; body: string; images: DraftImage[] }; current: { title: string; body: string; images: DraftImage[] };
   changed: Record<"title" | "body" | "images", boolean>; edited: PlatformDraft["edited"]; notices: DraftNotice[];
 };

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('ice', Object.freeze({
   importOutline: accountId => ipcRenderer.invoke('ice:import-outline',accountId),
   importCreativeDocument: accountId => ipcRenderer.invoke('ice:import-creative-document',accountId),
   pickKnowledgeFile: () => ipcRenderer.invoke('ice:pick-knowledge-file'),
+  verifyPackageFolder: params => ipcRenderer.invoke('ice:verify-package-folder', params),
   chooseExportDir: () => ipcRenderer.invoke('ice:choose-export-dir'),
   cancelExportDir: destination => ipcRenderer.invoke('ice:cancel-export-dir',destination),
   openExportFolder: destination => ipcRenderer.invoke('ice:open-export-folder',destination),
