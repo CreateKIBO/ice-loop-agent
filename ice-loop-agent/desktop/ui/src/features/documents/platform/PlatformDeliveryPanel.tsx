@@ -11,12 +11,14 @@ import { docRpc, formatTime } from "../documentsApi";
 import { PLATFORM_INFO, type Platform, type ChannelAccount, type DraftSummary, type PlatformDraft } from "./api";
 import { shortId, useAlive } from "./shared";
 import { ChannelAccountManager } from "./ChannelAccountManager";
+import { usePlatformNavigation } from "./usePlatformNavigation";
 import { DraftEditor } from "./DraftEditor";
 import "../../../styles/platform.css";
 
 type Props = { platform: Platform; documentId: string; revision: () => number; flush: () => Promise<void> };
 export function PlatformDeliveryPanel({ platform, documentId, revision, flush }: Props) {
   const info = PLATFORM_INFO[platform];
+  const { switching, switchAfterSaving } = usePlatformNavigation();
   const alive = useAlive();
   const owner = React.useRef(accountStore.get());
   const here = React.useCallback(() => alive.current && accountStore.get() === owner.current, [alive]);
@@ -175,7 +177,11 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
             {d.platform === platform ? "完整复制" : "跨平台改编"} · {PLATFORM_INFO[d.platform].label}稿「{d.title || "无标题"}」 · {d.channel_name}（{shortId(d.channel_id)}）
           </option>)}
         </select>}
-        {drafts.length > 1 && <select value={draftId ?? ""} onChange={event => setDraftId(event.target.value)} aria-label="选择平台稿">
+        {drafts.length > 1 && <select value={draftId ?? ""} disabled={switching || Boolean(restoring) || busy === "create"}
+          onChange={event => {
+            const next = event.target.value;
+            void switchAfterSaving(() => setDraftId(next));
+          }} aria-label="选择平台稿">
           {drafts.map(d => <option key={d.draft_id} value={d.draft_id}>{(d.title || "无标题")} · {d.channel_name} · {formatTime(d.updated_at)}
             {d.publications ? " · 作者已登记" : d.deliveries ? " · 已交付" : ""}</option>)}
         </select>}

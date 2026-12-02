@@ -5,6 +5,7 @@ import { docRpc } from "../documentsApi";
 import { fieldsOf, sameField, sameFields, selectFields, useAlive, type Fields } from "./shared";
 import type { PlatformDraft, SaveResult } from "./api";
 import type { WorkingCopy } from "./ConflictReview";
+import { PLATFORM_DIRTY_PREFIX } from "./usePlatformNavigation";
 import { readWorkingCopy, storeWorkingCopy } from "./workingCopySession";
 
 // Renderer memory handles in-flight saves. The window session also survives a reload.
@@ -21,7 +22,7 @@ const reviewMessage = "请先核对平台稿修改，再继续操作。";
 export function usePlatformDraft(draftId: string, here: () => boolean) {
   const [owner] = React.useState(() => accountStore.get());
   const key = JSON.stringify([owner, draftId]);
-  const dirtyKey = "platform-draft:" + key;
+  const dirtyKey = PLATFORM_DIRTY_PREFIX + key;
   const alive = useAlive();
   const active = React.useCallback(() => alive.current && here() && owner === accountStore.get(), [alive, here, owner]);
   const [draft, setDraft] = React.useState<PlatformDraft | null>(null);

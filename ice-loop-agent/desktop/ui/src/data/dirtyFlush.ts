@@ -7,10 +7,10 @@ export function createDirtyFlusher(isDirty: (key: string) => boolean) {
       handlers.set(key, flush);
       return () => { if (handlers.get(key) === flush) { handlers.delete(key); failures.delete(key); } };
     },
-    async flushAllDirty(): Promise<string[]> {
+    async flushAllDirty(matches: (key: string) => boolean = () => true): Promise<string[]> {
       const failed: string[] = [];
       for (const [key, flush] of [...handlers]) {
-        if (!isDirty(key)) continue;
+        if (!matches(key) || !isDirty(key)) continue;
         try { await flush(); failures.delete(key); }
         catch (error) {
           failed.push(key);

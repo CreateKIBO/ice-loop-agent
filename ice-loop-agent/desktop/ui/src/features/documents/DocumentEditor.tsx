@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Banner, Button, ErrorPanel, Spinner } from "../../components/ui";
 import { ErrorNote } from "../../components/ErrorNote";
 import { toast } from "../../components/toast";
+import { usePlatformNavigation } from "./platform/usePlatformNavigation";
 import { accountStore, dirtyStore, flushAllDirty, queryClient, registerDirtyFlush, useCurrentAccount } from "../../data/client";
 import { conversationStore } from "../../data/client";
 import { documentEditingStore, documentPanelStore, documentStore, setWorkspace } from "../../app/uiState";
@@ -433,7 +434,15 @@ function LoadedEditor({ initial, onReload }: { initial: DocumentDetail; onReload
     catch (error) { toast.error({ title: "没有移入回收站", detail: (error as Error).message }); }
     finally { if (mounted.current) setTrashing(false); }
   };
-  const togglePanel = (value: "assist" | "compare" | "compat" | "perf" | "style" | "versions" | "delivery") => setPanel(panel === value ? null : value);
+  const { switchAfterSaving } = usePlatformNavigation();
+  const panelRef = React.useRef(panel);
+  React.useLayoutEffect(() => { panelRef.current = panel; }, [panel]);
+  const changePanel = React.useCallback((next: typeof panel) => {
+    if (panelRef.current === next) return;
+    if (panelRef.current === "delivery") void switchAfterSaving(() => setPanel(next));
+    else setPanel(next);
+  }, [switchAfterSaving]);
+  const togglePanel = (value: NonNullable<typeof panel>) => changePanel(panel === value ? null : value);
   // v3.8：把保存状态告诉左栏“正在编辑”卡片；左栏请求打开侧栏时响应。
   React.useEffect(() => {
     documentEditingStore.set({ documentId, title, saveState, savedAt, unversioned, words });
@@ -443,11 +452,11 @@ function LoadedEditor({ initial, onReload }: { initial: DocumentDetail; onReload
     // 请求可能早于编辑器载入（从列表“去处理”打开文章时），挂载时也检查一次。
     const take = () => {
       const request = documentPanelStore.get();
-      if (request && Date.now() - request.at < 10_000) { setPanel(request.panel); documentPanelStore.set(null); }
+      if (request && Date.now() - request.at < 10_000) { changePanel(request.panel); documentPanelStore.set(null); }
     };
     take();
     return documentPanelStore.subscribe(take);
-  }, []);
+  }, [changePanel]);
 
   // P1-01：给助手的编辑器接口。采纳结果整体替换正文为“一个事务”，Ctrl+Z 一步撤销。
   const assistBridge = React.useMemo<AssistBridge>(() => ({
@@ -553,14 +562,14 @@ function LoadedEditor({ initial, onReload }: { initial: DocumentDetail; onReload
         {initial.origin === "legacy_job" && <Banner tone="info" title="从旧制作任务接入的独立文章">
           原任务、审批、运行记录保持只读；这里的修改只属于这篇文章。代码执行已在 v3 退场，历史运行输出在交付时省略。</Banner>}
         {initial.imports.length > 0 && <Banner tone="info" title="导入报告与原件已保存" actions={
-          <Button size="sm" onClick={() => setPanel("versions")}>查看导入报告与原件</Button>}>
+          <Button size="sm" onClick={() => changePanel("versions")}>查看导入报告与原件</Button>}>
           可查看缺图、未支持模块和原始内容；按原件重新转换前会保留当前版本。
         </Banner>}
         {Boolean(initial.meta.compat_sample) && <Banner tone="info" title="微信兼容测试稿" actions={
-          <Button size="sm" onClick={() => setPanel("compat")}>打开兼容记录</Button>}>
+          <Button size="sm" onClick={() => changePanel("compat")}>打开兼容记录</Button>}>
           复制到公众号后台后，按每组前的【编号】在“兼容记录”里分阶段记录：粘贴后、后台保存后、手机预览。</Banner>}
         {Boolean(initial.meta.variant_group && initial.meta.variant) && <Banner tone="info" title={`AI 初稿 · 版本 ${String(initial.meta.variant)}`} actions={
-          <Button size="sm" onClick={() => setPanel("compare")}>对照另一版</Button>}>
+          <Button size="sm" onClick={() => changePanel("compare")}>对照另一版</Button>}>
           同一需求生成了两个不同角度的版本，各自是独立文章。可以并排对照，保留一版后把另一版移入回收站。</Banner>}
         {initial.generation_state === "failed" && <Banner tone="warning" title="AI 初稿没有完成">
           {String(initial.meta.error ?? "生成失败")}。这篇文章仍是空白稿，可以手动写，或回到首页重新起草。</Banner>}
@@ -619,7 +628,7 @@ function LoadedEditor({ initial, onReload }: { initial: DocumentDetail; onReload
         editor?.chain().focus().insertContent({ type: "articleImage", attrs: { resourceId, caption: "", width: 100, align: "center" } }).run()} />}
       <AnimatePresence>{panel && <motion.aside className="ice-doc-side" key="side"
         initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} transition={{ duration: 0.18 }}>
-        <DocumentSidePanel panel={panel} onPanel={setPanel} documentId={documentId} style={style} onStyle={updateStyle}
+        <DocumentSidePanel panel={panel} onPanel={changePanel} documentId={documentId} style={style} onStyle={updateStyle}
           revision={getRevision} flush={flush}
           commitVersion={commitVersion} unversioned={unversioned} onRestored={onReload} detail={initial} assist={assistBridge} />
       </motion.aside>}</AnimatePresence>

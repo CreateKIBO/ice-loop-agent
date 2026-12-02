@@ -17,6 +17,7 @@ import { CompatRecordPanel } from "./CompatRecordPanel";
 import { PerfReadout } from "./PerfReadout";
 import { WeChatDraftPanel } from "./WeChatDraftPanel";
 import { VersionPlatformHistory } from "./platform/VersionPlatformHistory";
+import { usePlatformNavigation } from "./platform/usePlatformNavigation";
 import { PlatformDeliveryPanel } from "./platform/PlatformDeliveryPanel";
 
 type Panel = "assist" | "compare" | "compat" | "perf" | "style" | "versions" | "delivery";
@@ -235,11 +236,14 @@ function useAlive() {
 
 /** v3.29/v3.30 投稿目标：公众号沿用原交付与草稿箱流程；小红书、抖音为各自独立的平台稿。 */
 function DeliveryTargets(props: Props) {
+  const { switching, switchAfterSaving } = usePlatformNavigation();
   const [target, setTarget] = React.useState<"wechat" | "xiaohongshu" | "douyin">("wechat");
   return <>
     <div className="ice-delivery-targets" role="radiogroup" aria-label="投稿目标">
       {([["wechat", "公众号"], ["xiaohongshu", "小红书"], ["douyin", "抖音"]] as const).map(([value, label]) =>
-        <button key={value} type="button" role="radio" aria-checked={target === value} onClick={() => setTarget(value)}>
+        <button key={value} type="button" role="radio" aria-checked={target === value} disabled={switching} onClick={() => {
+          if (target !== value) void switchAfterSaving(() => setTarget(value));
+        }}>
           {target === value && <motion.span layoutId="ice-delivery-target" className="ice-delivery-targets__pill" aria-hidden="true"
             transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }} />}
           <span className="ice-delivery-targets__label">{label}</span></button>)}
