@@ -44,7 +44,8 @@ def _saved(params: dict, result: dict) -> dict | None:
 
 # 作者试用记录（只记类型、时间和数量，不记正文）：用于统计每篇的准备时间、重复编辑、图片调整与发布后纠错。
 _TRIAL = {
-    'channels.draft_create': ('platform_draft', lambda p, r: {'platform': r['platform'], 'draft_id': r['draft_id'],
+    'channels.draft_create': ('platform_draft', lambda p, r: None if r.get('replayed') else
+                                   {'platform': r['platform'], 'draft_id': r['draft_id'],
                                                                'from_draft': bool(p.get('from_draft_id'))}),
     'channels.draft_save': ('platform_save', _saved),
     'channels.source_adopt': ('platform_save', lambda p, r: {'platform': r['platform'], 'draft_id': r['draft_id'],

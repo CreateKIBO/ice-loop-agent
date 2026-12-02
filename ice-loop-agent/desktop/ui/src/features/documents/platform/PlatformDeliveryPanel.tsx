@@ -29,6 +29,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const originDraft = allDrafts.find(row => row.draft_id === origin);
   const settleRef = React.useRef<(() => Promise<PlatformDraft>) | null>(null);
   const createLock = React.useRef(false);
+  const [pendingCreate, setPendingCreate] = React.useState<Record<string, unknown> | null>(null);
   const [draftId, setDraftId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -108,26 +109,33 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
     finally { if (alive.current) setBusy(null); }
   };
   const create = async () => {
-    if (!channelId || !here() || createLock.current || (origin && !originDraft)) return;
+    if (!here() || createLock.current || (!pendingCreate && (!channelId || (origin && !originDraft)))) return;
     createLock.current = true;
     setBusy("create");
+    let request = pendingCreate;
     try {
-      let sourceRevision = originDraft?.revision;
-      if (originDraft?.draft_id === draftId && settleRef.current) sourceRevision = (await settleRef.current()).revision;
-      else if (!originDraft) await flush();
-      if (!here()) return;
-      const draft = await docRpc<PlatformDraft>("channels.draft_create", { account_id: owner.current, document_id: documentId, channel_id: channelId,
-        platform, base_revision: revision(), ...(originDraft ? { from_draft_id: originDraft.draft_id, from_draft_revision: sourceRevision } : {}) });
-      if (!here()) return;
-      await load(draft.draft_id);
-      if (!here()) return;
-      setOrigin("");
-      toast.success({ title: `已生成${info.label}稿`, detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。` });
-    } catch (problem) {
-      if (here()) {
-        toast.error({ title: `没有生成${info.label}稿`, detail: (problem as Error).message });
-        if (originDraft) await load();
+      if (!request) {
+        let sourceRevision = originDraft?.revision;
+        if (originDraft?.draft_id === draftId && settleRef.current) sourceRevision = (await settleRef.current()).revision;
+        else if (!originDraft) await flush();
+        if (!here()) return;
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        request = { account_id: owner.current, document_id: documentId, channel_id: channelId, platform, base_revision: revision(),
+          request_id: Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(""),
+          ...(originDraft ? { from_draft_id: originDraft.draft_id, from_draft_revision: sourceRevision } : {}) };
+        setPendingCreate(request);
       }
+      const draft = await docRpc<PlatformDraft & { replayed?: boolean }>("channels.draft_create", request);
+      if (!here()) return;
+      setPendingCreate(null);
+      setOrigin("");
+      await load(draft.state === "archived" ? undefined : draft.draft_id);
+      if (!here()) return;
+      if (draft.state === "archived") toast.info({ title: "找到原稿，当前已归档", detail: "可在已归档平台稿中查看或恢复。" });
+      else toast.success({ title: draft.replayed ? "已找回这次创建的稿件" : `已生成${info.label}稿`,
+        detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。` });
+    } catch (problem) {
+      if (here()) toast.error({ title: request ? "创建结果未确认" : `没有生成${info.label}稿`, detail: (problem as Error).message });
     } finally {
       createLock.current = false;
       if (alive.current) setBusy(null);
@@ -143,7 +151,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       <section className="ice-platform-accounts" aria-label={`${info.label}账号`}>
         <div className="ice-doc-row">
           <label className="ice-platform-grow">投稿账号
-            <select value={channelId} onChange={event => setChannelId(event.target.value)} aria-label={`${info.label}账号`} disabled={!accounts.length}>
+            <select value={channelId} onChange={event => setChannelId(event.target.value)} aria-label={`${info.label}账号`} disabled={!accounts.length || Boolean(pendingCreate) || busy === "create"}>
               {!accounts.length && <option value="">还没有账号别名</option>}
               {accounts.map(a => <option key={a.channel_id} value={a.channel_id}>{a.display_name}{sameName(a) ? ` · ${shortId(a.channel_id)}` : ""}</option>)}
             </select></label>
@@ -159,9 +167,9 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
         <p className="ice-doc-muted">账号别名只保存在当前公众号工作区，用来区分你的多个{info.label}号，每个别名在内嵌网页里各自登录；应用不核验平台账号。</p>
       </section>
       <div className="ice-doc-row">
-        <Button size="sm" variant={drafts.length ? "secondary" : "primary"} loading={busy === "create"} disabled={!channel || busy === "create"}
-                title={channel ? "" : "请先添加一个账号别名"} onClick={() => void create()}>{originDraft?.platform === platform ? `复制所选${info.label}稿` : originDraft ? `以所选稿为起点生成${info.label}稿` : `从当前文章生成${info.label}稿`}</Button>
-        {allDrafts.length > 0 && <select disabled={busy === "create"} value={origin} onChange={event => setOrigin(event.target.value)} aria-label="生成起点">
+        <Button size="sm" variant={drafts.length ? "secondary" : "primary"} loading={busy === "create"} disabled={(!channel && !pendingCreate) || busy === "create"}
+                title={channel || pendingCreate ? "" : "请先添加一个账号别名"} onClick={() => void create()}>{pendingCreate ? "重试这次创建" : originDraft?.platform === platform ? `复制所选${info.label}稿` : originDraft ? `以所选稿为起点生成${info.label}稿` : `从当前文章生成${info.label}稿`}</Button>
+        {allDrafts.length > 0 && <select disabled={busy === "create" || Boolean(pendingCreate)} value={origin} onChange={event => setOrigin(event.target.value)} aria-label="生成起点">
           <option value="">起点：当前文章</option>
           {allDrafts.map(d => <option key={d.draft_id} value={d.draft_id}>
             {d.platform === platform ? "完整复制" : "跨平台改编"} · {PLATFORM_INFO[d.platform].label}稿「{d.title || "无标题"}」 · {d.channel_name}（{shortId(d.channel_id)}）
@@ -172,6 +180,10 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
             {d.publications ? " · 作者已登记" : d.deliveries ? " · 已交付" : ""}</option>)}
         </select>}
       </div>
+      {pendingCreate && busy !== "create" && <div className="ice-doc-row">
+        <span role="status">可用原设置重试。若要另建，请先核对稿件列表。</span>
+        <Button size="sm" variant="ghost" onClick={() => { setPendingCreate(null); void load(); }}>结束这次重试并刷新</Button>
+      </div>}
       {!drafts.length && <p className="ice-doc-muted">{info.intro}</p>}
       {originDraft?.platform === platform && <p className="ice-doc-muted">复制所选稿的文案和图片设置到目标账号。新稿可以独立编辑。</p>}
       {originDraft && originDraft.platform !== platform && <p className="ice-doc-muted">以另一平台稿为起点：沿用它的来源版本，复制标题、话题、图片顺序与说明，{info.bodyLabel}按{info.label}重新生成。</p>}

@@ -189,7 +189,7 @@ class TestEngineeringAcceptance(Fixture):
             db.execute('PRAGMA user_version=30')
             db.commit()
         self.store = Store(self.runtime / 'app.db')  # 重新打开即升级
-        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 36)
+        self.assertEqual(self.store.conn.execute('PRAGMA user_version').fetchone()[0], 37)
         docs = DocumentService(self.service, self.store, self.account)
         channels = ChannelService(self.service, self.store, self.account)
         self.assertEqual(docs.publications({'document_id': document_id})[0]['delivery_id'], exported['delivery_id'])

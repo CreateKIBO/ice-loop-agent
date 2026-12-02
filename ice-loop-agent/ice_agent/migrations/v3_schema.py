@@ -303,3 +303,11 @@ def _douyin_handoffs(conn: sqlite3.Connection) -> None:
 @migration(36, "平台图文包导出时的文件摘要与字节数")
 def _platform_package_evidence(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE platform_deliveries ADD COLUMN package_evidence_json TEXT")
+
+
+@migration(37, "平台稿创建请求与结果对应，支持安全重试")
+def _platform_draft_requests(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE platform_drafts ADD COLUMN creation_request_id TEXT")
+    conn.execute("ALTER TABLE platform_drafts ADD COLUMN creation_request_hash TEXT")
+    conn.execute("CREATE UNIQUE INDEX idx_platform_draft_request ON platform_drafts(account_id, creation_request_id)"
+                 " WHERE creation_request_id IS NOT NULL")

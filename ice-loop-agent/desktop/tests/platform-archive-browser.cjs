@@ -53,10 +53,11 @@ async function main() {
           return structuredClone(row);
         }
         if(method==='channels.draft_create'){
+          if(copied) return {...structuredClone(copied),replayed:true};
           if(p.from_draft_revision!==row.revision) throw Error('起点稿已更新');
           copied={...row,revision:1,draft_id:'draft-copy',channel_id:second.channel_id,channel:second,
             channel_name:second.display_name,deliveries:[],publications:[]};
-          return structuredClone(copied);
+          throw Error('稿件已保存，模拟响应丢失');
         }
         throw Error(method);
       }};
@@ -117,11 +118,18 @@ async function main() {
     const body=page.getByRole('textbox',{name:'正文',exact:true});
     await body.fill('复制动作会先保存这段正文');
     await page.getByRole('button',{name:'复制所选小红书稿',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'可用原设置重试'}).waitFor();
+    assert.equal(await createAccount.isDisabled(),true);
+    await page.getByRole('button',{name:'重试这次创建',exact:true}).click();
     await page.waitForFunction(()=>window.calls.some(([m,p])=>m==='channels.draft_get'&&p.draft_id==='draft-copy'));
     await body.waitFor();
     assert.equal(await body.inputValue(),'复制动作会先保存这段正文');
     const calls=await page.evaluate(()=>window.calls);
-    const creation=calls.find(([m])=>m==='channels.draft_create')[1];
+    const requests=calls.filter(([m])=>m==='channels.draft_create').map(([,p])=>p);
+    assert.equal(requests.length,2);
+    assert.deepEqual(requests[0],requests[1]);
+    assert.match(requests[0].request_id,/^[a-f0-9]{32}$/);
+    const creation=requests[0];
     const save=calls.find(([m])=>m==='channels.draft_save')[1];
     assert.deepEqual([creation.channel_id,creation.from_draft_id,creation.from_draft_revision],
       ['channel-other','draft-original',save.revision+1]);

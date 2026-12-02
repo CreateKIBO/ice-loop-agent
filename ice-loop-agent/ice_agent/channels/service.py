@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 from ..documents.schema import DocumentError
-from ..domain.types import new_id, now_iso
+from ..domain.types import new_id, now_iso, sha256_json
 from ..image_memory import display_geometry
 from . import common, platforms
 from .accounts import AccountsMixin
@@ -56,6 +56,8 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
         if not row:
             raise DocumentError('当前工作区没有这份平台稿，可能已切换公众号')
         value = dict(row)
+        value.pop('creation_request_id', None)
+        value.pop('creation_request_hash', None)
         for key, default in (('topics', '[]'), ('images', '[]'), ('notices', '[]'), ('edited', '{}')):
             value[key] = json.loads(value.pop(key + '_json') or default)
         return value
@@ -114,8 +116,28 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
             (self.account_id, document_id, state)).fetchall()
         return [dict(r) for r in rows]
 
+    def _created_draft(self, request_id: str | None, signature: str) -> str | None:
+        if request_id is None:
+            return None
+        row = self.conn.execute(
+            'SELECT draft_id, creation_request_hash FROM platform_drafts WHERE account_id=? AND creation_request_id=?',
+            (self.account_id, request_id)).fetchone()
+        if row is None:
+            return None
+        if row['creation_request_hash'] != signature:
+            raise DocumentError('同一创建请求的目标或起点已变化，请开始新的创建操作')
+        return row['draft_id']
+
     def draft_create(self, params: dict) -> dict:
         platform = self._platform(params.get('platform', 'xiaohongshu'))
+        request_id = params.get('request_id')
+        if 'request_id' in params and (not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', request_id)):
+            raise DocumentError('创建请求标识无效')
+        signature = sha256_json([platform, *(params.get(key) for key in (
+            'document_id', 'channel_id', 'base_revision', 'version_id', 'from_draft_id', 'from_draft_revision'))])
+        existing = self._created_draft(request_id, signature)
+        if existing:
+            return {**self._view(self._row(existing)), 'replayed': True}
         channel = self._channel(params.get('channel_id'))
         if channel['platform'] != platform:
             raise DocumentError('所选账号不属于目标平台')
@@ -154,13 +176,21 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
                                               'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})
         derived['images'] = self._usable(derived)
         with self.store.transaction():
-            self._channel(channel['channel_id'])
-            if origin is not None:
-                latest = self._row(origin['draft_id'])
-                if latest['state'] != 'active' or latest['revision'] != origin['revision']:
-                    raise DocumentError('起点稿件已更新或归档，请刷新后再选择')
-            draft_id = self._insert(version['document_id'], platform, channel['channel_id'], version['version_id'],
-                                    version['content_hash'], derived, edited)
+            existing = self._created_draft(request_id, signature)
+            if not existing:
+                self._channel(channel['channel_id'])
+                if origin is not None:
+                    latest = self._row(origin['draft_id'])
+                    if latest['state'] != 'active' or latest['revision'] != origin['revision']:
+                        raise DocumentError('起点稿件已更新或归档，请刷新后再选择')
+                draft_id = self._insert(version['document_id'], platform, channel['channel_id'], version['version_id'],
+                                        version['content_hash'], derived, edited)
+                if request_id is not None:
+                    self.conn.execute(
+                        'UPDATE platform_drafts SET creation_request_id=?, creation_request_hash=? WHERE draft_id=? AND account_id=?',
+                        (request_id, signature, draft_id, self.account_id))
+        if existing:
+            return {**self._view(self._row(existing)), 'replayed': True}
         return self._view(self._row(draft_id))
 
     def _active_draft_count(self, document_id: str) -> int:
@@ -175,7 +205,9 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
             raise DocumentError(f'一篇文章最多保留 {common.MAX_ACTIVE_DRAFTS} 份平台稿，请先归档不用的稿件')
         now = now_iso()
         draft_id = new_id('pdraft')
-        self.conn.execute('INSERT INTO platform_drafts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        self.conn.execute('INSERT INTO platform_drafts (draft_id,account_id,document_id,platform,channel_id,source_version_id,'
+                          'source_content_hash,ignored_version_id,revision,title,body,topics_json,images_json,notices_json,'
+                          'edited_json,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                           (draft_id, self.account_id, document_id, platform, channel_id, version_id, content_hash, None, 1,
                            fields['title'], fields['body'], json.dumps(fields['topics'], ensure_ascii=False),
                            json.dumps(fields['images'], ensure_ascii=False), json.dumps(fields['notices'], ensure_ascii=False),

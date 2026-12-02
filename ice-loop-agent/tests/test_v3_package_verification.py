@@ -121,7 +121,10 @@ class TestPackageVerification(Fixture):
         folder, args = self.export('douyin', 'bundle')
         with self.store.transaction():
             self.store.conn.execute('ALTER TABLE platform_deliveries DROP COLUMN package_evidence_json')
-            self.store.conn.execute('DELETE FROM schema_migrations WHERE version=36')
+            self.store.conn.execute('DROP INDEX idx_platform_draft_request')
+            self.store.conn.execute('ALTER TABLE platform_drafts DROP COLUMN creation_request_hash')
+            self.store.conn.execute('ALTER TABLE platform_drafts DROP COLUMN creation_request_id')
+            self.store.conn.execute('DELETE FROM schema_migrations WHERE version>35')
             self.store.conn.execute('PRAGMA user_version=35')
         self.assertEqual(self.verify(args)['status'], 'no_evidence')
         row = self.store.conn.execute('SELECT fingerprint,destination FROM platform_deliveries WHERE delivery_id=?',
