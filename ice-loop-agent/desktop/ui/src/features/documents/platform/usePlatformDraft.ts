@@ -1,5 +1,5 @@
 import * as React from "react";
-import { accountStore } from "../../../data/client";
+import { accountStore, dirtyStore, registerDirtyFlush } from "../../../data/client";
 import { toast } from "../../../components/toast";
 import { docRpc } from "../documentsApi";
 import { fieldsOf, sameField, sameFields, selectFields, useAlive, type Fields } from "./shared";
@@ -21,6 +21,7 @@ const reviewMessage = "请先核对平台稿修改，再继续操作。";
 export function usePlatformDraft(draftId: string, here: () => boolean) {
   const [owner] = React.useState(() => accountStore.get());
   const key = JSON.stringify([owner, draftId]);
+  const dirtyKey = "platform-draft:" + key;
   const alive = useAlive();
   const active = React.useCallback(() => alive.current && here() && owner === accountStore.get(), [alive, here, owner]);
   const [draft, setDraft] = React.useState<PlatformDraft | null>(null);
@@ -37,8 +38,10 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     current.current = value;
     reviewing.current = compare;
     if (compare && timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
+    if (work) dirtyStore.markDirty(dirtyKey);
+    else dirtyStore.markClean(dirtyKey);
     setDraft(value); setLocal(work?.local ?? fieldsOf(value)); setReview(compare && work ? work : null);
-  }, []);
+  }, [dirtyKey]);
   const accept = React.useCallback((value: PlatformDraft) => {
     if (!active() || (current.current && current.current.revision > value.revision)) return;
     const cached = pending.get(key);
@@ -131,6 +134,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     const latest = previous?.local ?? base;
     const next = {...latest, ...(typeof patch === "function" ? patch(latest) : patch)};
     remember(key, {base, revision:previous?.revision ?? server.revision, local:next, submitted:previous?.submitted});
+    dirtyStore.markDirty(dirtyKey);
     setLocal(next);
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
@@ -157,5 +161,12 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
       if (active() && !reviewing.current) toast.error({title:"平台稿没有保存", detail:problem.message});
     });
   }
+  const flushCurrent = React.useRef(settled);
+  React.useLayoutEffect(() => { flushCurrent.current = settled; });
+  React.useEffect(() => {
+    const unregister = registerDirtyFlush(dirtyKey, async () => { await flushCurrent.current(); });
+    return () => { unregister(); dirtyStore.markClean(dirtyKey); };
+  }, [dirtyKey]);
+
   return {draft, local, review, resolve, saving, error, edit, settled, reload, accept};
 }

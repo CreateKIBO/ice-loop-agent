@@ -12,6 +12,7 @@ async function main() {
       import {Toaster} from './components/toast';
       import {DraftEditor} from './features/documents/platform/DraftEditor';
       import {accountStore} from './data/client';
+      import {openDocument} from './features/documents/documentNav';
       accountStore.set('A');
       const root = createRoot(document.getElementById('root'));
       const here = () => true;
@@ -42,6 +43,7 @@ async function main() {
         if(method==='channels.h5_history') return {available:false,operations:[]};
         if(method==='channels.draft_get') return structuredClone(window.row);
         if(method==='channels.draft_save'){
+          if(window.rejectSave) throw Error('模拟本地保存失败');
           if(window.hold) await new Promise(resolve=>window.release=resolve);
           if(p.revision !== window.row.revision) return {conflict:true,server:structuredClone(window.row)};
           Object.assign(window.row,p.fields,{revision:p.revision+1,text:p.fields.body});
@@ -54,6 +56,10 @@ async function main() {
       window.show=(visible=true)=>root.render(visible?<DraftEditor draftId="draft" revision={()=>1}
         flush={async()=>{}} here={here} onChanged={()=>{}}/>:null);
       window.account=id=>accountStore.set(id);
+      window.leaveWithSave=async()=>{
+        try { await openDocument('another-document'); window.show(false); return 'left'; }
+        catch(error) { return error.message; }
+      };
       window.show();
     ` }});
   const browser = await chromium.launch({executablePath:process.env.ICE_TEST_CHROME || '/opt/google/chrome/chrome', args:['--no-sandbox']});
@@ -278,6 +284,29 @@ async function main() {
     await restore.getByLabel('标题使用本窗口').waitFor();
     assert.equal(await restore.getByRole('button',{name:'确认所选内容'}).isDisabled(),true);
     await page.evaluate(()=>{window.holdReceipt=false;window.releaseReceipt();});
+
+    // Open a second article through the production navigation helper. It must keep the editor mounted on conflict.
+    assert.match(await recovery.evaluate(()=>window.leaveWithSave()),/已取消切换.*请先核对平台稿修改/);
+    await restore.getByLabel('标题使用本窗口').check();
+    await restore.getByRole('button',{name:'确认所选内容'}).click();
+    await recoverTitle.waitFor();
+
+    await recoverTitle.fill('失败也要保留在当前编辑器');
+    await page.evaluate(()=>{window.rejectSave=true;});
+    assert.match(await recovery.evaluate(()=>window.leaveWithSave()),/已取消切换.*模拟本地保存失败/);
+    assert.equal(await recoverTitle.inputValue(),'失败也要保留在当前编辑器');
+    assert.notEqual(await page.evaluate(()=>window.row.title),'失败也要保留在当前编辑器');
+
+    // Retry before the debounce runs. Even after the write commits, navigation waits for the receipt.
+    await page.evaluate(()=>{window.rejectSave=false;window.holdReceipt=true;window.releaseReceipt=null;});
+    await recovery.evaluate(()=>{void window.leaveWithSave().then(value=>window.leaveResult=value);});
+    await page.waitForFunction(()=>!!window.releaseReceipt);
+    assert.equal(await recovery.evaluate(()=>window.leaveResult),undefined);
+    assert.equal(await recoverTitle.inputValue(),'失败也要保留在当前编辑器');
+    await page.evaluate(()=>{window.holdReceipt=false;window.releaseReceipt();});
+    await recovery.waitForFunction(()=>window.leaveResult==='left');
+    await recoverTitle.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>window.row.title),'失败也要保留在当前编辑器');
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
