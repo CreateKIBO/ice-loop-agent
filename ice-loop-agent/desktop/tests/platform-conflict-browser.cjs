@@ -45,7 +45,9 @@ async function main() {
           if(window.hold) await new Promise(resolve=>window.release=resolve);
           if(p.revision !== window.row.revision) return {conflict:true,server:structuredClone(window.row)};
           Object.assign(window.row,p.fields,{revision:p.revision+1,text:p.fields.body});
-          return structuredClone(window.row);
+          const receipt=structuredClone(window.row);
+          if(window.holdReceipt) await new Promise(resolve=>window.releaseReceipt=resolve);
+          return receipt;
         }
         return [];
       }};
@@ -245,6 +247,37 @@ async function main() {
     assert.equal(await recoverTitle.inputValue(),'引擎已保存但回执未到');
     assert.equal(await restore.count(),0);
     assert.equal(await recovery.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('ice.platform.pending.')).length),0);
+
+    // An in-flight save commits, then the author reverts to the old title before reloading.
+    const original = await recoverTitle.inputValue();
+    await page.evaluate(()=>{window.holdReceipt=true; window.releaseReceipt=null;});
+    await recoverTitle.fill('已提交但未回执的中间值');
+    await recovery.clock.runFor(800);
+    await page.waitForFunction(()=>!!window.releaseReceipt);
+    await recoverTitle.fill(original);
+    await recovery.reload();
+    await recovery.addScriptTag({content:script});
+    await restore.getByText(original,{exact:true}).waitFor();
+    assert.equal(await restore.getByText('保留本窗口修改',{exact:true}).count(),1);
+    assert.equal(await page.evaluate(()=>window.row.title),'已提交但未回执的中间值');
+    await page.evaluate(()=>{window.holdReceipt=false;window.releaseReceipt();});
+    await restore.getByRole('button',{name:'确认所选内容'}).click();
+    await recoverTitle.waitFor();
+    assert.equal(await recoverTitle.inputValue(),original);
+    assert.equal(await page.evaluate(()=>window.row.title),original);
+
+    // A later writer means the current revision is not proof of the submitted snapshot.
+    await page.evaluate(()=>{window.holdReceipt=true;window.releaseReceipt=null;});
+    await recoverTitle.fill('另一次提交');
+    await recovery.clock.runFor(800);
+    await page.waitForFunction(()=>!!window.releaseReceipt);
+    await recoverTitle.fill(original);
+    await page.evaluate(()=>{window.row.title='另一窗口随后提交';window.row.revision++;});
+    await recovery.reload();
+    await recovery.addScriptTag({content:script});
+    await restore.getByLabel('标题使用本窗口').waitFor();
+    assert.equal(await restore.getByRole('button',{name:'确认所选内容'}).isDisabled(),true);
+    await page.evaluate(()=>{window.holdReceipt=false;window.releaseReceipt();});
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

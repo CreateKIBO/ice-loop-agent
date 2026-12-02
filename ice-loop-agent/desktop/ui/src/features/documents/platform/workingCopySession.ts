@@ -16,7 +16,8 @@ export function readWorkingCopy(key: string): WorkingCopy | undefined {
     const raw = window.sessionStorage.getItem(prefix + key);
     if (!raw) return;
     const copy: WorkingCopy | null = JSON.parse(raw);
-    if (copy && Number.isSafeInteger(copy.revision) && copy.revision > 0 && validFields(copy.base) && validFields(copy.local))
+    if (copy && Number.isSafeInteger(copy.revision) && copy.revision > 0 && validFields(copy.base) && validFields(copy.local)
+      && (copy.submitted === undefined || validFields(copy.submitted)))
       return copy;
   } catch { /* A blocked or malformed cache should not prevent editing. */ }
 }

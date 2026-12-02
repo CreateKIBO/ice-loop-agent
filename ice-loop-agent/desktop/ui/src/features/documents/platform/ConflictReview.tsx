@@ -3,7 +3,7 @@ import { Button } from "../../../components/ui";
 import type { PlatformDraft } from "./api";
 import { fieldNames, fieldsOf, sameField, selectFields, type Fields } from "./shared";
 
-export type WorkingCopy = { base: Fields; revision: number; local: Fields };
+export type WorkingCopy = { base: Fields; revision: number; local: Fields; submitted?: Fields };
 type Key = keyof Fields;
 type Choice = "mine" | "saved";
 
@@ -24,10 +24,12 @@ export function ConflictReview({ draft, copy, onConfirm, busy }: {
   const saved = fieldsOf(draft);
   const labels = { title: "标题", body: draft.spec.body_label, topics: "话题", images: "图片顺序、图注和裁切" };
   const differing = fieldNames.filter(k => !sameField(copy.local, saved, k));
-  const conflicts = differing.filter(k => !sameField(copy.local, copy.base, k) && !sameField(saved, copy.base, k));
+  const locallyEdited = (key: Key) => !sameField(copy.local, copy.base, key)
+    || (copy.submitted !== undefined && !sameField(copy.local, copy.submitted, key));
+  const conflicts = differing.filter(k => locallyEdited(k) && !sameField(saved, copy.base, k));
   function choice(k: Key) {
     if (conflicts.includes(k)) return choices[k];
-    return sameField(copy.local, copy.base, k) ? "saved" : "mine";
+    return locallyEdited(k) ? "mine" : "saved";
   }
   function confirm() {
     onConfirm(selectFields(copy.local, saved, key => choice(key) === "mine"));

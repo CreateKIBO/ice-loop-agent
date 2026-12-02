@@ -42,8 +42,15 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
   const accept = React.useCallback((value: PlatformDraft) => {
     if (!active() || (current.current && current.current.revision > value.revision)) return;
     const cached = pending.get(key);
-    const work = cached ?? readWorkingCopy(key);
-    if (work && !sameFields(work.local, fieldsOf(value))) {
+    let work = cached ?? readWorkingCopy(key);
+    const saved = fieldsOf(value);
+    // A reload can lose the response after the exact submitted snapshot commits.
+    // Only rebase when the next revision contains all of that snapshot.
+    if (!cached && work?.submitted && value.revision === work.revision + 1 && sameFields(work.submitted, saved)) {
+      work = {base:saved, revision:value.revision, local:work.local};
+      remember(key, work);
+    }
+    if (work && !sameFields(work.local, saved)) {
       if (!cached) pending.set(key, work);
       show(value, work, !cached || reviewing.current || !current.current || value.revision !== work.revision);
     } else {
@@ -70,9 +77,11 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     const run = async () => {
       setSaving(true);
       while (active()) {
-        const sent = pending.get(key);
-        if (!sent) return;
+        const workToSave = pending.get(key);
+        if (!workToSave) return;
         if (reviewing.current) throw new Error(reviewMessage);
+        const sent = {...workToSave, submitted:workToSave.local};
+        remember(key, sent);
         const result = await docRpc<SaveResult>("channels.draft_save", {
           draft_id:draftId, revision:sent.revision, fields:sent.local,
         });
@@ -121,7 +130,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     const base = previous?.base ?? fieldsOf(server);
     const latest = previous?.local ?? base;
     const next = {...latest, ...(typeof patch === "function" ? patch(latest) : patch)};
-    remember(key, {base, revision:previous?.revision ?? server.revision, local:next});
+    remember(key, {base, revision:previous?.revision ?? server.revision, local:next, submitted:previous?.submitted});
     setLocal(next);
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
