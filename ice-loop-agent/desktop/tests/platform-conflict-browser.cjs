@@ -186,6 +186,65 @@ async function main() {
     await page.clock.runFor(200);
     assert.equal(await recordCalls(),2);
     assert.equal(await page.evaluate(()=>window.copies.length),2);
+
+    // Real document reload, with an independent engine fixture behind the page binding.
+    const recoveryContext = await browser.newContext();
+    const recovery = await recoveryContext.newPage();
+    const recoveryUrl = 'http://platform-recovery.test/';
+    const script = outputFiles.find(f=>f.path.endsWith('.js')).text;
+    const prepare = async tab => {
+      await tab.route('**/*', route => route.request().url() === recoveryUrl
+        ? route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}) : route.abort());
+      await tab.exposeFunction('host', (method, params) =>
+        page.evaluate(([m,p])=>window.ice.request(m,p),[method,params]));
+      await tab.goto(recoveryUrl);
+      await tab.addScriptTag({content:script});
+    };
+    await prepare(recovery);
+    const label = '平台稿标题';
+    const recoverTitle = recovery.getByLabel(label,{exact:true});
+    await recoverTitle.waitFor();
+    await recovery.clock.install();
+    const now = await recovery.evaluate(()=>Date.now());
+    await recovery.clock.pauseAt(now + 1000);
+    await recoverTitle.fill('刷新前未保存的标题');
+    const revisionBeforeReload = await page.evaluate(()=>window.row.revision);
+    const otherTab = await recoveryContext.newPage();
+    await prepare(otherTab);
+    const otherTitle = otherTab.getByLabel(label,{exact:true});
+    await otherTitle.waitFor();
+    assert.equal(await otherTitle.inputValue(),'窗口甲保存的标题');
+    await recovery.reload();
+    await recovery.addScriptTag({content:script});
+    const restore = recovery.getByRole('region',{name:'核对平台稿修改'});
+    await restore.getByText('刷新前未保存的标题',{exact:true}).waitFor();
+    await recovery.clock.runFor(1200);
+    assert.equal(await page.evaluate(()=>window.row.revision),revisionBeforeReload);
+    await recovery.evaluate(()=>window.show(false));
+    await restore.waitFor({state:'detached'});
+    await recovery.evaluate(()=>{window.account('B');window.show();});
+    await recoverTitle.waitFor();
+    assert.equal(await recoverTitle.inputValue(),'窗口甲保存的标题');
+    await recovery.evaluate(()=>window.show(false));
+    await recoverTitle.waitFor({state:'detached'});
+    await recovery.evaluate(()=>{window.account('A');window.show();});
+    await restore.waitFor();
+    await restore.getByRole('button',{name:'确认所选内容'}).click();
+    await recoverTitle.waitFor();
+    assert.equal(await recoverTitle.inputValue(),'刷新前未保存的标题');
+    await recovery.reload();
+    await recovery.addScriptTag({content:script});
+    await recoverTitle.waitFor();
+    assert.equal(await recoverTitle.inputValue(),'刷新前未保存的标题');
+    assert.equal(await recovery.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('ice.platform.pending.')).length),0);
+    await recoverTitle.fill('引擎已保存但回执未到');
+    await page.evaluate(()=>{window.row.title='引擎已保存但回执未到';window.row.revision++;});
+    await recovery.reload();
+    await recovery.addScriptTag({content:script});
+    await recoverTitle.waitFor();
+    assert.equal(await recoverTitle.inputValue(),'引擎已保存但回执未到');
+    assert.equal(await restore.count(),0);
+    assert.equal(await recovery.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith('ice.platform.pending.')).length),0);
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

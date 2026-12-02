@@ -5,10 +5,17 @@ import { docRpc } from "../documentsApi";
 import { fieldsOf, sameField, sameFields, selectFields, useAlive, type Fields } from "./shared";
 import type { PlatformDraft, SaveResult } from "./api";
 import type { WorkingCopy } from "./ConflictReview";
+import { readWorkingCopy, storeWorkingCopy } from "./workingCopySession";
 
-// Renderer memory survives switching panels. Separate windows keep separate edits.
+// Renderer memory handles in-flight saves. The window session also survives a reload.
 const pending = new Map<string, WorkingCopy>();
 const writes = new Map<string, Promise<void>>();
+function remember(key: string, work?: WorkingCopy) {
+  if (work) pending.set(key, work);
+  else pending.delete(key);
+  storeWorkingCopy(key, work);
+}
+
 const reviewMessage = "请先核对平台稿修改，再继续操作。";
 
 export function usePlatformDraft(draftId: string, here: () => boolean) {
@@ -34,13 +41,15 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
   }, []);
   const accept = React.useCallback((value: PlatformDraft) => {
     if (!active() || (current.current && current.current.revision > value.revision)) return;
-    const work = pending.get(key);
+    const cached = pending.get(key);
+    const work = cached ?? readWorkingCopy(key);
     if (work && !sameFields(work.local, fieldsOf(value))) {
-      show(value, work, reviewing.current || !current.current || value.revision !== work.revision);
+      if (!cached) pending.set(key, work);
+      show(value, work, !cached || reviewing.current || !current.current || value.revision !== work.revision);
     } else {
       // A refresh can observe the old base while another save is still in flight.
       if (inflight.current && work) return;
-      pending.delete(key); show(value);
+      remember(key); show(value);
     }
   }, [key, show, active]);
   const reload = React.useCallback(async () => {
@@ -80,7 +89,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
           throw new Error(reviewMessage);
         }
         if (latest === sent) {
-          pending.delete(key);
+          remember(key);
           if (active()) show(result);
           return;
         }
@@ -88,12 +97,12 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
         const base = fieldsOf(result);
         const next = selectFields(latest.local, base, name => !sameField(latest.local, sent.local, name));
         if (sameFields(next, base)) {
-          pending.delete(key);
+          remember(key);
           if (active()) show(result);
           return;
         }
         const work = {base, revision:result.revision, local:next};
-        pending.set(key, work);
+        remember(key, work);
         if (active()) show(result, work);
       }
     };
@@ -112,7 +121,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     const base = previous?.base ?? fieldsOf(server);
     const latest = previous?.local ?? base;
     const next = {...latest, ...(typeof patch === "function" ? patch(latest) : patch)};
-    pending.set(key, {base, revision:previous?.revision ?? server.revision, local:next});
+    remember(key, {base, revision:previous?.revision ?? server.revision, local:next});
     setLocal(next);
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
@@ -134,7 +143,7 @@ export function usePlatformDraft(draftId: string, here: () => boolean) {
     const server = current.current;
     if (!server || !active() || !reviewing.current || inflight.current) return;
     const work = {base:fieldsOf(server), revision:server.revision, local:fields};
-    pending.set(key, work); show(server, work);
+    remember(key, work); show(server, work);
     void save().catch(problem => {
       if (active() && !reviewing.current) toast.error({title:"平台稿没有保存", detail:problem.message});
     });
