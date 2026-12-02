@@ -34,6 +34,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const [pendingCreate, setPendingCreate] = React.useState<Record<string, unknown> | null>(null);
   const [draftId, setDraftId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<unknown>(null);
+  const [listRefreshError, setListRefreshError] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [archived, setArchived] = React.useState<DraftSummary[] | null>(null);
   const [archiveOpen, setArchiveOpen] = React.useState(false);
@@ -44,7 +45,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const activeRead = React.useRef(0);
   const [alias, setAlias] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async (preferred?: string) => {
+  const load = React.useCallback(async ({ keepEditor = false } = {}) => {
     if (!here()) return;
     const read = ++activeRead.current;
     setError(null);
@@ -54,17 +55,25 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
         docRpc<DraftSummary[]>("channels.drafts_list", { account_id: owner.current, document_id: documentId })]);
       if (!here() || read !== activeRead.current) return;
       const mine = rows.filter(r => r.platform === platform);
-      setAccounts(list); setAllDrafts(rows);
+      setAccounts(list); setAllDrafts(rows); setListRefreshError("");
       setOrigin(current => rows.some(row => row.draft_id === current) ? current : "");
       const enabled = list.filter(a => a.state !== "archived");
       setChannelId(current => enabled.some(a => a.channel_id === current) ? current : enabled[0]?.channel_id ?? "");
-      setDraftId(current => {
-        const next = preferred ?? current;
-        return mine.some(r => r.draft_id === next) ? next : mine[0]?.draft_id ?? null;
-      });
-    } catch (problem) { if (here() && read === activeRead.current) setError(problem); }
+      setDraftId(current => mine.some(r => r.draft_id === current) ? current : mine[0]?.draft_id ?? null);
+      return mine;
+    } catch (problem) {
+      if (!here() || read !== activeRead.current) return;
+      if (keepEditor) setListRefreshError((problem as Error).message || "暂时无法读取稿件列表");
+      else setError(problem);
+    }
   }, [documentId, here, platform]);
   React.useEffect(() => { void load(); }, [load]);
+
+  const refreshAndOpen = async (resultId?: string) => {
+    const rows = await load({ keepEditor: true });
+    if (here() && resultId && resultId !== draftId && rows?.some(row => row.draft_id === resultId))
+      await switchAfterSaving(() => setDraftId(resultId));
+  };
 
   const loadArchived = React.useCallback(async () => {
     const read = ++archiveRead.current;
@@ -88,7 +97,8 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       if (!here()) return;
       archiveRead.current++;
       setArchived(rows => rows?.filter(item => item.draft_id !== row.draft_id) ?? null);
-      await load(row.draft_id);
+      toast.success({ title: "平台稿已恢复" });
+      await refreshAndOpen(row.draft_id);
     } catch (problem) {
       await loadArchived();
       if (here()) setArchiveError((problem as Error).message);
@@ -131,11 +141,10 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       if (!here()) return;
       setPendingCreate(null);
       setOrigin("");
-      await load(draft.state === "archived" ? undefined : draft.draft_id);
-      if (!here()) return;
       if (draft.state === "archived") toast.info({ title: "找到原稿，当前已归档", detail: "可在已归档平台稿中查看或恢复。" });
       else toast.success({ title: draft.replayed ? "已找回这次创建的稿件" : `已生成${info.label}稿`,
         detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。` });
+      await refreshAndOpen(draft.state === "archived" ? undefined : draft.draft_id);
     } catch (problem) {
       if (here()) toast.error({ title: request ? "创建结果未确认" : `没有生成${info.label}稿`, detail: (problem as Error).message });
     } finally {
@@ -189,6 +198,10 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       {pendingCreate && busy !== "create" && <div className="ice-doc-row">
         <span role="status">可用原设置重试。若要另建，请先核对稿件列表。</span>
         <Button size="sm" variant="ghost" onClick={() => { setPendingCreate(null); void load(); }}>结束这次重试并刷新</Button>
+      </div>}
+      {listRefreshError && <div role="alert" className="ice-doc-row">
+        <span>稿件列表没有刷新。{listRefreshError}</span>
+        <Button size="sm" onClick={() => void load({ keepEditor: true })}>重试读取稿件列表</Button>
       </div>}
       {!drafts.length && <p className="ice-doc-muted">{info.intro}</p>}
       {originDraft?.platform === platform && <p className="ice-doc-muted">复制所选稿的文案和图片设置到目标账号。新稿可以独立编辑。</p>}

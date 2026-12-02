@@ -10,6 +10,7 @@ async function main() {
       import React from 'react';
       import {createRoot} from 'react-dom/client';
       import {accountStore} from './data/client';
+      import {Toaster} from './components/toast';
       import {PlatformDeliveryPanel} from './features/documents/platform/PlatformDeliveryPanel';
       accountStore.set('workspace');
       const channel={channel_id:'channel-first',display_name:'同名账号',state:'active'};
@@ -18,7 +19,7 @@ async function main() {
       const row={draft_id:'draft-original',document_id:'doc',platform:'xiaohongshu',platform_label:'小红书',state:'archived',
         channel_id:channel.channel_id,channel_name:'同名账号',channel,revision:2,title:'原平台稿',body:'原正文',
         topics:[],images:[],issues:[],notices:[],complete:true,text:'原正文',image_status:[],
-        spec:{aspects:['original'],body_label:'正文'},source:{},counts:{title:4,body:3},
+        spec:{aspects:['original'],body_label:'正文',stored_body_max:20000},source:{},counts:{title:4,body:3},
         rules:{title_max:rule,body_max:rule,images_max:rule}};
       const summary=()=>({...row,channel_state:channel.state,deliveries:2,publications:1});
       let copied;
@@ -38,6 +39,7 @@ async function main() {
         }
         if(method==='channels.drafts_list') {
           if(p.state==='archived') return row.state==='archived'?[summary(),{...summary(),platform:'douyin',draft_id:'other',title:'另一平台稿'}]:[];
+          if(window.failActiveList) {window.failActiveList=false;throw Error('临时读取失败');}
           return [...(row.state==='active'?[summary()]:[]),...(copied?[copied]:[])];
         }
         if(method==='channels.draft_archive') {
@@ -45,15 +47,24 @@ async function main() {
           if(p.revision!==row.revision) throw Error('修订不符');
           row.state=p.restore?'active':'archived';
           row.revision++;
+          if(p.restore && window.failListAfterRestore) {
+            window.failListAfterRestore=false;
+            window.failActiveList=true;
+          }
           return {state:row.state,draft_id:row.draft_id};
         }
         if(method==='channels.draft_get') return structuredClone(p.draft_id===copied?.draft_id?copied:row);
         if(method==='channels.draft_save'){
-          Object.assign(row,p.fields,{revision:p.revision+1,text:p.fields.body});
-          return structuredClone(row);
+          if(window.rejectSave) throw Error('模拟保存失败');
+          const draft=p.draft_id===copied?.draft_id?copied:row;
+          Object.assign(draft,p.fields,{revision:p.revision+1,text:p.fields.body});
+          return structuredClone(draft);
         }
         if(method==='channels.draft_create'){
-          if(copied) return {...structuredClone(copied),replayed:true};
+          if(copied) {
+            if(window.holdReplay) await new Promise(resolve=>window.releaseReplay=resolve);
+            return {...structuredClone(copied),replayed:true};
+          }
           if(p.from_draft_revision!==row.revision) throw Error('起点稿已更新');
           copied={...row,revision:1,draft_id:'draft-copy',channel_id:second.channel_id,channel:second,
             channel_name:second.display_name,deliveries:[],publications:[]};
@@ -61,8 +72,8 @@ async function main() {
         }
         throw Error(method);
       }};
-      createRoot(document.getElementById('root')).render(<PlatformDeliveryPanel platform="xiaohongshu" documentId="doc"
-        revision={()=>1} flush={async()=>{}}/>);
+      createRoot(document.getElementById('root')).render(<><PlatformDeliveryPanel platform="xiaohongshu" documentId="doc"
+        revision={()=>1} flush={async()=>{}}/><Toaster/></>);
     ` }});
   const browser=await chromium.launch({executablePath:process.env.ICE_TEST_CHROME||'/opt/google/chrome/chrome',
     args:['--no-sandbox','--disable-background-networking']});
@@ -93,8 +104,12 @@ async function main() {
     assert.deepEqual(writes.map(p=>[p.account_id,p.draft_id,p.revision,Boolean(p.restore)]),[
       ['workspace','draft-original',2,true],['workspace','draft-original',3,true],['workspace','draft-original',4,false],
     ]);
+    await page.evaluate(()=>window.failListAfterRestore=true);
     await restore.click();
+    await page.getByRole('alert').getByText(/稿件列表没有刷新/).waitFor();
+    await page.getByRole('button',{name:'重试读取稿件列表'}).click();
     await title.waitFor();
+    assert.equal(await page.evaluate(()=>window.calls.filter(([m,p])=>m==='channels.draft_archive'&&p.revision===5).length),1);
     await page.getByText('管理账号别名',{exact:true}).click();
     const alias=page.getByRole('listitem').filter({has:page.getByText('同名账号（irst）',{exact:true})});
     const other=page.getByRole('listitem').filter({has:page.getByText('同名账号（ther）',{exact:true})});
@@ -120,10 +135,21 @@ async function main() {
     await page.getByRole('button',{name:'复制所选小红书稿',exact:true}).click();
     await page.getByRole('status').filter({hasText:'可用原设置重试'}).waitFor();
     assert.equal(await createAccount.isDisabled(),true);
+    await page.evaluate(()=>window.holdReplay=true);
     await page.getByRole('button',{name:'重试这次创建',exact:true}).click();
-    await page.waitForFunction(()=>window.calls.some(([m,p])=>m==='channels.draft_get'&&p.draft_id==='draft-copy'));
-    await body.waitFor();
-    assert.equal(await body.inputValue(),'复制动作会先保存这段正文');
+    await page.waitForFunction(()=>!!window.releaseReplay);
+    await page.evaluate(()=>window.rejectSave=true);
+    await body.fill('等回执期间的修改');
+    await page.evaluate(()=>window.releaseReplay());
+    await page.getByText('已找回这次创建的稿件',{exact:true}).waitFor();
+    await page.getByText('当前平台稿尚未保存',{exact:true}).waitFor();
+    const draftSelect=page.getByLabel('选择平台稿',{exact:true});
+    assert.equal(await draftSelect.inputValue(),'draft-original');
+    assert.equal(await body.inputValue(),'等回执期间的修改');
+    assert.equal(await draftSelect.locator('option[value="draft-copy"]').count(),1);
+    await page.evaluate(()=>window.rejectSave=false);
+    await draftSelect.selectOption('draft-copy');
+    await page.waitForFunction(()=>document.querySelector('[aria-label="正文"]')?.value==='复制动作会先保存这段正文');
     const calls=await page.evaluate(()=>window.calls);
     const requests=calls.filter(([m])=>m==='channels.draft_create').map(([,p])=>p);
     assert.equal(requests.length,2);
@@ -133,6 +159,21 @@ async function main() {
     const save=calls.find(([m])=>m==='channels.draft_save')[1];
     assert.deepEqual([creation.channel_id,creation.from_draft_id,creation.from_draft_revision],
       ['channel-other','draft-original',save.revision+1]);
+
+    // A successful restore must remain visible even if opening it cannot save the current editor.
+    await draftSelect.selectOption('draft-original');
+    await page.waitForFunction(()=>document.querySelector('[aria-label="正文"]')?.value==='等回执期间的修改');
+    await page.getByRole('button',{name:'归档这份平台稿'}).click();
+    await restore.waitFor();
+    await page.waitForFunction(()=>document.querySelector('[aria-label="正文"]')?.value==='复制动作会先保存这段正文');
+    await page.evaluate(()=>window.rejectSave=true);
+    await body.fill('恢复别稿前的未保存编辑');
+    await restore.click();
+    await restore.waitFor({state:'detached'});
+    await page.getByText('没有已归档的小红书稿。',{exact:true}).waitFor();
+    await draftSelect.locator('option[value="draft-original"]').waitFor({state:'attached'});
+    assert.equal(await draftSelect.inputValue(),'draft-copy');
+    assert.equal(await body.inputValue(),'恢复别稿前的未保存编辑');
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
