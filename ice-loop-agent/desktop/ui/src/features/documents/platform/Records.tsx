@@ -9,6 +9,7 @@ import type { FieldResult, FieldTest, PlatformDraft } from "./api";
 
 import { accountStore } from "../../../data/client";
 import { PublicationForm, refreshPublicationHistory, type RegistrationTarget } from "./PublicationForm";
+import { useAlive } from "./shared";
 import { PackageVerification } from "./PackageVerification";
 import { HandoffPanel } from "./HandoffPanel";
 
@@ -61,48 +62,88 @@ const FIELD_ENV: Array<{ key: string; label: string; placeholder: string }> = [
 export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: () => boolean }) {
   const [open, setOpen] = React.useState(false);
   const [records, setRecords] = React.useState<FieldTest[] | null>(null);
-  const [busy, setBusy] = React.useState<string | null>(null);
-  const delivered = (draft.deliveries ?? []).length > 0;
+  const [deliveryId, setDeliveryId] = React.useState("");
+  const [recordId, setRecordId] = React.useState("");
+  const [loadingError, setLoadingError] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [owner] = React.useState(accountStore.get);
+  const alive = useAlive();
+  const active = React.useCallback(() => alive.current && here() && owner === accountStore.get(), [alive, here, owner]);
+  const creating = React.useRef(false);
+  const writes = React.useRef(Promise.resolve());
+  const deliveries = draft.deliveries ?? [];
   const load = React.useCallback(async () => {
-    try { const rows = await docRpc<FieldTest[]>("channels.field_tests", { draft_id: draft.draft_id }); if (here()) setRecords(rows); }
-    catch { if (here()) setRecords([]); }
-  }, [draft.draft_id, here]);
-  React.useEffect(() => { if (open) void load(); }, [open, load]);
-  const create = async () => {
-    setBusy("create");
+    setLoadingError("");
     try {
-      const record = await docRpc<FieldTest>("channels.field_test_create", { draft_id: draft.draft_id });
-      if (here()) setRecords(rows => [record, ...(rows ?? [])]);
-    } catch (problem) { toast.error({ title: "没有开始记录", detail: (problem as Error).message }); }
-    finally { if (here()) setBusy(null); }
+      const rows = await docRpc<FieldTest[]>("channels.field_tests", { account_id: owner, draft_id: draft.draft_id });
+      if (active()) setRecords(rows);
+    } catch (problem) { if (active()) setLoadingError((problem as Error).message); }
+  }, [owner, draft.draft_id, active]);
+  React.useEffect(() => { if (open && records === null) void load(); }, [open, records, load]);
+  const create = async () => {
+    if (!active() || !deliveryId || creating.current) return;
+    creating.current = true; setBusy(true);
+    try {
+      await writes.current.catch(() => undefined);
+      if (!active()) return;
+      const record = await docRpc<FieldTest>("channels.field_test_create", {
+        account_id: owner, draft_id: draft.draft_id, delivery_id: deliveryId,
+      });
+      if (active()) {
+        setRecords(rows => [record, ...(rows ?? []).filter(r => r.record_id !== record.record_id)]);
+        setRecordId(record.record_id);
+      }
+    } catch (problem) { if (active()) toast.error({ title: "没有开始记录", detail: (problem as Error).message }); }
+    finally { creating.current = false; if (active()) setBusy(false); }
   };
   const save = async (record: FieldTest, patch: Record<string, unknown>) => {
-    try {
-      const next = await docRpc<FieldTest>("channels.field_test_save", { record_id: record.record_id, ...patch });
-      if (here()) setRecords(rows => (rows ?? []).map(r => r.record_id === next.record_id ? next : r));
-    } catch (problem) { toast.error({ title: "记录没有保存", detail: (problem as Error).message }); }
+    const nextWrite = writes.current.catch(() => undefined).then(async () => {
+      const next = await docRpc<FieldTest>("channels.field_test_save", { account_id: owner, record_id: record.record_id, ...patch });
+      if (active()) setRecords(rows => (rows ?? []).map(r => r.record_id === next.record_id ? next : r));
+    });
+    writes.current = nextWrite;
+    try { await nextWrite; }
+    catch (problem) { if (active()) toast.error({ title: "记录没有保存", detail: (problem as Error).message }); }
   };
   const copyReport = async (params: Record<string, unknown>, title: string) => {
     try {
-      const report = await docRpc<{ markdown: string }>("channels.field_report", params);
+      await writes.current;
+      if (!active()) return;
+      const report = await docRpc<{ markdown: string }>("channels.field_report", { account_id: owner, ...params });
+      if (!active()) return;
       await copyPlainText(report.markdown);
-      toast.success({ title, detail: "Markdown 格式，可以直接粘进验收记录；“未验”不计为可直接用。" });
-    } catch (problem) { toast.error({ title: "没有复制", detail: (problem as Error).message }); }
+      toast.success({ title });
+    } catch (problem) { if (active()) toast.error({ title: "没有复制", detail: (problem as Error).message }); }
   };
-  const latest = records?.[0];
+  const selected = records?.find(r => r.record_id === recordId) ?? records?.[0];
+
   return <details className="ice-platform-section ice-platform-field" open={open} onToggle={event => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
-    <summary>后台实测记录{latest ? `（已记 ${latest.progress.done}/${latest.progress.total}）` : ""}</summary>
-    <p className="ice-doc-muted">复制或导出后，到{draft.platform_label}创作者后台上传、预览，再在这里逐项记下这一份包的表现。每条记录绑定当时的交付快照，之后改稿不影响记录。没做的项保持“未验”。</p>
-    <div className="ice-doc-row">
-      <Button size="sm" loading={busy === "create"} disabled={!delivered} title={delivered ? "" : "请先复制文案或导出图文包"}
-              onClick={() => void create()}>记录最近一次交付</Button>
-      <span style={{ flex: 1 }} />
-      <Button size="sm" variant="ghost" onClick={() => void copyReport({ document_id: draft.document_id }, "已复制两平台对照报告")}>复制本文各平台对照</Button>
-    </div>
-    {records === null && open && <div className="ice-doc-center"><Spinner /></div>}
-    {latest && <FieldTestRecord key={latest.record_id} record={latest} save={patch => save(latest, patch)}
-                                copy={() => void copyReport({ record_id: latest.record_id }, "已复制本次实测记录")} />}
-    {records && records.length > 1 && <p className="ice-doc-muted">这份稿还有 {records.length - 1} 条更早的记录（保留在本机）。这里显示最近一条；对照报告也取每份平台稿最近的一条。</p>}
+    <summary>后台实测记录</summary>
+    <p className="ice-doc-muted">选择实际用于后台预览的交付，记录后台和手机上的表现。没有核验的项目保持“未验”。</p>
+    {loadingError ? <div role="alert">{loadingError} <Button size="sm" onClick={() => void load()}>重试读取</Button></div>
+      : records === null && open ? <div className="ice-doc-center"><Spinner /></div> : null}
+    {records !== null && <>
+      <div className="ice-doc-row">
+        <label>本次实测交付 <select aria-label="本次实测交付" value={deliveryId} disabled={busy} onChange={event => setDeliveryId(event.target.value)}>
+          <option value="">请选择交付</option>
+          {deliveries.map(item => <option key={item.delivery_id} value={item.delivery_id}>
+            {item.kind === "export" ? "导出图文包" : "复制正文"} · 第 {item.draft_revision} 版 · {formatTime(item.created_at)} · {item.delivery_id}
+          </option>)}
+        </select></label>
+        <Button size="sm" loading={busy} disabled={busy || !deliveryId || !deliveries.some(item => item.delivery_id === deliveryId)}
+          onClick={() => void create()}>开始或继续这次实测</Button>
+        <Button size="sm" variant="ghost"
+          onClick={() => void copyReport({ document_id: draft.document_id }, "已复制各平台最近实测对照")}>复制各平台最近实测对照</Button>
+      </div>
+      {selected && <label>查看实测记录 <select aria-label="查看实测记录" value={selected.record_id} disabled={busy} onChange={event => setRecordId(event.target.value)}>
+        {records.map(record => <option key={record.record_id} value={record.record_id}>
+          {formatTime(record.created_at)} · {record.delivery_id} · {record.record_id}
+        </option>)}
+      </select></label>}
+      {selected && <FieldTestRecord key={selected.record_id} record={selected} save={patch => save(selected, patch)}
+        copy={() => void copyReport({ record_id: selected.record_id }, "已复制本次实测记录")} />}
+    </>}
+
   </details>;
 }
 function FieldTestRecord({ record, save, copy }: { record: FieldTest; save: (patch: Record<string, unknown>) => Promise<void>; copy: () => void }) {
@@ -110,6 +151,7 @@ function FieldTestRecord({ record, save, copy }: { record: FieldTest; save: (pat
   return <div className="ice-doc-form">
     <p className="ice-doc-muted">快照：{snap.delivery_kind === "export" ? "导出图文包" : "复制文案"} {formatTime(snap.delivered_at)} · 第 {snap.draft_revision} 版稿 ·
       {snap.images} 张图（裁切 {snap.cropped}）· {snap.channel_name}</p>
+    <p className="ice-doc-muted">交付 {record.delivery_id} · 实测 {record.record_id}</p>
     <div className="ice-platform-field__grid">
       {FIELD_ENV.map(field => <label key={field.key}>{field.label}
         <Input defaultValue={record.environment[field.key] ?? ""} placeholder={field.placeholder} maxLength={120} aria-label={`实测环境：${field.label}`}
