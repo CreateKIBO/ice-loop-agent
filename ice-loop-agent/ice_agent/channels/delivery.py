@@ -15,6 +15,9 @@ from ..image_memory import serialized_image_decode
 from . import common, platforms
 from .common import IMAGE_SUFFIX, safe_file_name
 
+DELIVERY_PAGE_SIZE = 30
+
+
 class DeliveryMixin:
 
     # ============================================================ 交付
@@ -161,17 +164,37 @@ class DeliveryMixin:
             return {'status': 'no_evidence', 'matched': 0, 'issues': []}
         return verify(directory if directory is not None else Path(row['destination']), row['package_evidence_json'])
 
+    def draft_deliveries(self, params: dict) -> dict:
+        draft = self._row(params.get('draft_id'))
+        return self._delivery_page(draft['draft_id'], params.get('before'))
+
     def _deliveries(self, draft_id: str) -> list[dict]:
-        rows = self.conn.execute('SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'
-                                 ' channel_id, snapshot_json FROM platform_deliveries WHERE account_id=? AND draft_id=?'
-                                 ' ORDER BY created_at DESC, rowid DESC LIMIT 30', (self.account_id, draft_id)).fetchall()
-        out = []
-        for row in rows:
+        return self._delivery_page(draft_id)['items']
+
+    def _delivery_page(self, draft_id: str, before: str | None = None) -> dict:
+        scope = 'account_id=? AND draft_id=?'
+        params = (self.account_id, draft_id)
+        if before is not None:
+            cursor = self.conn.execute(
+                'SELECT created_at, rowid FROM platform_deliveries WHERE ' + scope + ' AND delivery_id=?',
+                (*params, before),
+            ).fetchone() if isinstance(before, str) else None
+            if cursor is None:
+                raise DocumentError('交付分页位置无效，请重新展开交付记录')
+            scope += ' AND (created_at, rowid) < (?, ?)'
+            params = (*params, *cursor)
+        rows = self.conn.execute(
+            'SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'
+            ' channel_id, snapshot_json FROM platform_deliveries WHERE ' + scope +
+            ' ORDER BY created_at DESC, rowid DESC LIMIT ?', (*params, DELIVERY_PAGE_SIZE + 1),
+        ).fetchall()
+        items = []
+        for row in rows[:DELIVERY_PAGE_SIZE]:
             value = {k: row[k] for k in row.keys() if k != 'snapshot_json'}
             snap = json.loads(row['snapshot_json'])
             value.update(channel_name=snap.get('channel_name', ''), title=snap.get('title', ''), images=len(snap.get('images') or []))
-            out.append(value)
-        return out
+            items.append(value)
+        return {'items': items, 'next_cursor': items[-1]['delivery_id'] if len(rows) > DELIVERY_PAGE_SIZE else None}
 
     # ============================================================ 作品登记
     def _publications(self, draft_id: str) -> list[dict]:

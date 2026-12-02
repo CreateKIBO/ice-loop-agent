@@ -1,19 +1,23 @@
 // 作品登记与后台实测记录。
 import * as React from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { Button, Input, Spinner } from "../../../components/ui";
+import { ErrorNote } from "../../../components/ErrorNote";
 import { toast } from "../../../components/toast";
 import { copyPlainText } from "../../../data/clipboard";
 import { docRpc, formatTime } from "../documentsApi";
-import type { FieldResult, FieldTest, PlatformDraft } from "./api";
+import type { FieldResult, FieldTest, PlatformDelivery, PlatformDraft } from "./api";
 
-import { accountStore } from "../../../data/client";
+import { accountStore, useCurrentAccount } from "../../../data/client";
 import { PublicationForm, refreshPublicationHistory, type RegistrationTarget } from "./PublicationForm";
 import { useAlive } from "./shared";
 import { PackageVerification } from "./PackageVerification";
 import { HandoffPanel } from "./HandoffPanel";
 
 export function Publications({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
+  const account = useCurrentAccount();
+  const [historyOpen, setHistoryOpen] = React.useState(false);
   const [target, setTarget] = React.useState<RegistrationTarget | null>(null);
   const deliveries = draft.deliveries ?? [], records = draft.publications ?? [];
   const withdraw = async (recordId: string) => {
@@ -41,19 +45,55 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
       close={() => setTarget(null)} onChanged={onChanged} />
       : <Button size="sm" disabled={!deliveries.length} title={deliveries.length ? "" : "请先复制正文或导出图文包"}
           onClick={() => setTarget(deliveries[0])}>登记最近一次交付</Button>}
-    {deliveries.length > 0 && <details className="ice-doc-images"><summary>交付记录（{deliveries.length}）</summary>
-      <ol>{deliveries.map(item => <li key={item.delivery_id}>{formatTime(item.created_at)} · {item.kind === "export" ? "导出图文包" : "复制正文"}
-        · {item.channel_name} · {item.images} 张图 · 第 {item.draft_revision} 版稿
-        <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span>
-        <button type="button" className="ice-link-btn" disabled={Boolean(target)} onClick={() => setTarget(item)}>按这次交付登记</button>
-        {item.kind === "export" && <>
-          <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>{item.destination}</div>
-          <PackageVerification draftId={draft.draft_id} deliveryId={item.delivery_id} />
-        </>}
-      </li>)}</ol>
+    {deliveries.length > 0 && <details className="ice-doc-images" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
+      <summary>交付记录</summary>
+      {historyOpen && <DraftDeliveryHistory key={JSON.stringify([account, draft.draft_id])}
+        account={account} draftId={draft.draft_id} latestId={deliveries[0].delivery_id}
+        onRegister={target ? undefined : setTarget} />}
     </details>}
   </section>;
 }
+
+type DeliveryPage = { items: PlatformDelivery[]; next_cursor: string | null };
+
+function DraftDeliveryHistory({ account, draftId, latestId, onRegister }: {
+  account: string; draftId: string; latestId: string; onRegister?: (target: RegistrationTarget) => void;
+}) {
+  const query = useInfiniteQuery({
+    queryKey: ["ice", account, "channels.draft_deliveries", draftId],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => docRpc<DeliveryPage>("channels.draft_deliveries", {
+      account_id: account, draft_id: draftId, before: pageParam,
+    }),
+    getNextPageParam: page => page.next_cursor,
+  });
+  const previousLatest = React.useRef(latestId);
+  const { isFetching, refetch } = query;
+  React.useEffect(() => {
+    if (previousLatest.current === latestId || isFetching) return;
+    previousLatest.current = latestId;
+    void refetch();
+  }, [latestId, isFetching, refetch]);
+
+  return <div>
+    {query.isPending && <p role="status">正在读取交付记录…</p>}
+    <ol>{query.data?.pages.flatMap(page => page.items).map(item => <li key={item.delivery_id}>
+      {formatTime(item.created_at)} · {item.kind === "export" ? "导出图文包" : "复制正文"}
+      · {item.channel_name} · {item.images} 张图 · 第 {item.draft_revision} 版稿
+      <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span>
+      <button type="button" className="ice-link-btn" disabled={!onRegister} onClick={() => onRegister?.(item)}>按这次交付登记</button>
+      {item.kind === "export" && <>
+        <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>{item.destination}</div>
+        <PackageVerification accountId={account} draftId={draftId} deliveryId={item.delivery_id} />
+      </>}
+    </li>)}</ol>
+    {query.error && <ErrorNote error={query.error} retryLabel="重试读取交付记录"
+      onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />}
+    {query.hasNextPage && !query.isFetchNextPageError && <button type="button" className="ice-link-btn"
+      disabled={query.isFetching} onClick={() => void query.fetchNextPage()}>查看更早交付</button>}
+  </div>;
+}
+
 const FIELD_ENV: Array<{ key: string; label: string; placeholder: string }> = [
   { key: "os", label: "系统", placeholder: "Windows 11" }, { key: "browser", label: "后台浏览器", placeholder: "应用内嵌 / Chrome 版本" },
   { key: "phone", label: "手机", placeholder: "机型" }, { key: "app", label: "App 版本", placeholder: "小红书/抖音版本" },

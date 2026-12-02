@@ -16,6 +16,7 @@ _ROUTES = {
     'channels.draft_save': 'draft_save', 'channels.draft_archive': 'draft_archive',
     'channels.images': 'images', 'channels.source_images': 'source_images',
     'channels.source_compare': 'source_compare', 'channels.source_adopt': 'source_adopt', 'channels.source_ignore': 'source_ignore',
+    'channels.draft_deliveries': 'draft_deliveries',
     'channels.copy_payload': 'copy_payload', 'channels.delivery_record': 'delivery_record', 'channels.export_package': 'export_package',
     'channels.verify_package': 'verify_package', 'channels.verify_package_at': 'verify_package_at',
     'channels.publication_register': 'publication_register', 'channels.publication_withdraw': 'publication_withdraw',

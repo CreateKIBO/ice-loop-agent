@@ -87,6 +87,38 @@ class TestVersionDeliveries(Fixture):
         self.assertEqual(seen, ids[::-1])
         self.assertEqual(self.page(draft)['items'][0]['delivery_id'], added)
 
+    def test_draft_history_pages_remain_scoped_and_stable_after_new_delivery(self):
+        draft, other = self.draft(), self.draft()
+        oldest = self.channels.export_package({**draft, 'destination': str(self.root / 'oldest')})['delivery_id']
+        ids = [oldest] + [self.copy(draft) for _ in range(60)]
+        foreign = self.copy(other)
+        scope = {'draft_id': draft['draft_id']}
+        rpc = ChannelsHandler(self.service).handle
+
+        def history(**params):
+            return rpc('channels.draft_deliveries', {**scope, **params})
+
+        latest = self.channels.draft_get(scope)['deliveries']
+        page = history()
+        self.assertEqual(page['items'], latest)
+        self.assertEqual(len(latest), 30)
+        added = self.copy(draft)
+        self.channels.draft_archive(draft)
+        self.channels.account_archive({'channel_id': draft['channel_id']})
+        seen = [row['delivery_id'] for row in page['items']]
+        while page['next_cursor'] is not None:
+            page = history(before=page['next_cursor'])
+            seen.extend(row['delivery_id'] for row in page['items'])
+        self.assertEqual(seen, ids[::-1])
+        self.assertEqual(history()['items'][0]['delivery_id'], added)
+        self.assertEqual(page['items'][0]['destination'], str(self.root / 'oldest'))
+        for cursor in (foreign, '', [], 'unknown'):
+            with self.subTest(cursor=cursor), self.assertRaisesRegex(DocumentError, '分页位置'):
+                history(before=cursor)
+        self.account = {'id': 'acct-b'}
+        with self.assertRaises(DocumentError):
+            history()
+
     def test_version_document_workspace_and_cursor_scope(self):
         a = self.draft()
         cursor = self.copy(a)
