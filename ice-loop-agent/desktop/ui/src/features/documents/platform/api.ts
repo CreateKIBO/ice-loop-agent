@@ -18,7 +18,7 @@ export const PLATFORM_INFO: Record<Platform, { label: string; bodyLabel: string;
     intro: "生成时会先保存当前编辑并冻结为一个版本：作品描述取摘要或开头段落，图片按原文顺序并带逐图说明，不调用模型；可改顺序讲清操作过程。" },
 };
 export type PlatformSpec = { key: Platform; label: string; aspects: Aspect[]; preview_ratio: string; body_label: string; caption_hint: string;
-  creator_url: string; rules_version: string; stored_images_max: number; stored_body_max: number };
+  creator_url: string; rules_version: string; stored_images_max: number; stored_body_max: number; stored_topics_max: number; stored_topic_max: number };
 
 export type ChannelAccount = {
   channel_id: string; platform: Platform; display_name: string; note: string; state: "active" | "archived";

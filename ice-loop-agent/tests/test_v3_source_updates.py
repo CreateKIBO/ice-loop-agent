@@ -70,6 +70,18 @@ class TestSourceUpdates(Fixture):
                      fields={'body': unicode_body + '超'})
         self.assertEqual(self.rpc('draft_get', draft_id=draft['draft_id'])['body'], unicode_body)
 
+    def test_topic_limits_match_saved_normalized_unicode_topics(self):
+        draft = self.create()
+        single, total = (draft['spec'][k] for k in ('stored_topic_max', 'stored_topics_max'))
+        topic = '😀' * single
+        saved = self.rpc('draft_save', draft_id=draft['draft_id'], revision=draft['revision'],
+                         fields={'topics': [f'＃【{topic}】', topic]})
+        self.assertEqual(saved['topics'], [topic])
+        for invalid in ([topic + '多'], [str(i) for i in range(total + 1)]):
+            with self.assertRaises(DocumentError):
+                self.rpc('draft_save', draft_id=draft['draft_id'], revision=saved['revision'], fields={'topics': invalid})
+        self.assertEqual(self.rpc('draft_get', draft_id=draft['draft_id'])['topics'], [topic])
+
     def test_new_truncation_counts_as_body_change_even_with_same_retained_text(self):
         content = self.source()
         content['doc']['content'] = [para('字' * 20000)]

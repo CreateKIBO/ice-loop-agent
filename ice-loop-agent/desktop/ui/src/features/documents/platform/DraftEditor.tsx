@@ -287,7 +287,8 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
           </span></li>)}
         {paragraphs?.length === 0 && <li className="ice-doc-muted">来源版本里没有文字段落。</li>}
       </ol>}
-      <TopicsEditor topics={local.topics} onChange={topics => edit({ topics })} />
+      <TopicsEditor topics={local.topics} maxTopics={spec.stored_topics_max} maxLength={spec.stored_topic_max}
+        onChange={topics => edit({ topics })} />
 
       <section aria-label="图片顺序">
         <div className="ice-doc-row"><strong>图片（{local.images.length}）</strong><span className="ice-doc-muted">第 1 张为封面 · 建议不超过 {rules.images_max.value} 张</span>
@@ -393,18 +394,39 @@ function composedBodyCount(body: string, topics: string[]) {
 function Counter({ value, limit }: { value: number; limit: number }) {
   return <span className={"ice-doc-muted ice-platform-counter" + (value > limit ? " is-over" : "")}>{value}/{limit}</span>;
 }
-function TopicsEditor({ topics, onChange }: { topics: string[]; onChange: (topics: string[]) => void }) {
+function TopicsEditor({ topics, maxTopics, maxLength, onChange }: {
+  topics: string[]; maxTopics: number; maxLength: number; onChange: (topics: string[]) => void;
+}) {
   const [text, setText] = React.useState("");
+  const [error, setError] = React.useState("");
+  const composing = React.useRef(false);
   const add = () => {
-    const parts = text.split(/[\s,，#＃]+/).map(t => t.trim()).filter(Boolean);
-    if (parts.length) onChange([...topics, ...parts.filter(p => !topics.includes(p))].slice(0, 30));
-    setText("");
+    if (composing.current || !text.trim()) return;
+    // Match the engine's per-topic cleanup after splitting bulk input on commas, hashes and whitespace.
+    const parts = text.split(/[\p{White_Space}\u001c-\u001f,，#＃]+/u)
+      .map(part => part.replace(/[\[\]【】]/g, "")).filter(Boolean);
+    const next = [...new Set([...topics, ...parts])];
+    if (!parts.length) { setError("请输入至少一个话题。"); return; }
+    if (parts.some(part => Array.from(part).length > maxLength)) {
+      setError(`单个话题最多 ${maxLength} 字，请缩短后再添加。`);
+      return;
+    }
+    if (next.length > maxTopics) {
+      setError(`去重后有 ${next.length} 个话题，本地最多保存 ${maxTopics} 个。请减少后再添加。`);
+      return;
+    }
+    if (next.length !== topics.length) onChange(next);
+    setText(""); setError("");
   };
   return <div className="ice-platform-topics">
     <span>话题</span>
     {topics.map(topic => <span key={topic} className="ice-doc-chip ice-platform-topic">#{topic}
       <button type="button" className="ice-link-btn" aria-label={`删除话题 ${topic}`} onClick={() => onChange(topics.filter(t => t !== topic))}>×</button></span>)}
-    <Input value={text} placeholder="输入话题后回车" aria-label="添加话题" onChange={event => setText(event.target.value)}
-           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(); } }} onBlur={add} />
+    <Input value={text} placeholder="输入话题后回车" aria-label="添加话题"
+      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+      onChange={event => { setText(event.target.value); setError(""); }}
+      onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && !composing.current) { event.preventDefault(); add(); } }} />
+    <Button size="sm" disabled={!text.trim()} onClick={add}>添加话题</Button>
+    {error && <p role="status" className="ice-platform-error">{error}</p>}
   </div>;
 }
