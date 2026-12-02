@@ -2,6 +2,12 @@
 import { flushAllDirty } from "./client";
 import type { BackupSummary,RestoredBackup } from '../features/backup/backupModel';
 
+export type PackageVerificationResult = {
+  status: "intact" | "different" | "missing_directory" | "unsafe_directory" | "unreadable_directory" | "invalid_evidence" | "no_evidence";
+  matched: number;
+  issues: { kind: "changed" | "missing" | "extra" | "unsafe" | "unreadable" | "more_extra"; path: string }[];
+};
+
 declare global {
   interface Window {
     ice?: {
@@ -21,6 +27,8 @@ declare global {
       choosePublicationDir?: (kind:'library'|'output') => Promise<string|null>;
       exportPublication?: () => Promise<{file:string}|null>;
       exportSkill?: (params:{account_id:string;skill_id:string;version?:number}) => Promise<{file:string}|null>;
+      verifyPackageFolder?: (params: {account_id: string; draft_id: string; delivery_id: string}) =>
+        Promise<{directory: string; result: PackageVerificationResult} | null>;
       chooseExportDir?: () => Promise<string|null>;
       cancelExportDir?: (destination:string) => Promise<{ok:boolean}>;
       openExportFolder?: (destination:string) => Promise<{ok:boolean}>;

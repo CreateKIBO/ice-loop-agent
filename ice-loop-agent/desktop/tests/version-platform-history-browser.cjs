@@ -21,7 +21,12 @@ async function main() {
       let fail = true;
       window.writes = [];
       window.verifications = [];
-      window.ice = {request:async(method, params)=>{
+      window.folderChecks = [];
+      window.ice = {verifyPackageFolder: async params => {
+        window.folderChecks.push(params);
+        if (window.folderChecks.length === 1) return null;
+        return {directory:'/offline/relocated',result:{status:'intact',matched:5,issues:[]}};
+      },request:async(method, params)=>{
         if (method === 'channels.verify_package') {
           window.verifications.push(params);
           if (params.delivery_id === 'd4')
@@ -87,6 +92,20 @@ async function main() {
     assert.deepEqual(await page.evaluate(()=>window.verifications),['d4','d3'].map(delivery_id=>({
       account_id:'workspace',draft_id:'draft-a',delivery_id,
     })));
+    const choose = olderExport.getByRole('button',{name:'选择其他目录复核'});
+    assert.equal(await oldRow.getByRole('button',{name:'选择其他目录复核'}).count(),0);
+    await choose.click();
+    await olderExport.getByText('图文包有差异',{exact:true}).waitFor();
+    assert.equal(await olderExport.getByText('所选目录',{exact:false}).count(),0);
+    await choose.click();
+    await olderExport.getByText('文件与导出时一致',{exact:true}).waitFor();
+    await olderExport.getByText('所选目录 /offline/relocated',{exact:false}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.folderChecks), Array.from({length:2},()=>({
+      account_id:'workspace', draft_id:'draft-a', delivery_id:'d4',
+    })));
+    await olderExport.getByRole('button',{name:'复核本地图文包'}).click();
+    await olderExport.getByText('图文包有差异',{exact:true}).waitFor();
+    await olderExport.getByText('原导出目录 ·',{exact:false}).waitFor();
     await oldRow.getByRole('button',{name:'按这次交付登记'}).click();
     const form = region.getByRole('region',{name:'登记这次交付的作品'});
     await form.getByText('绑定交付 d1',{exact:true}).waitFor();

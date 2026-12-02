@@ -9,6 +9,7 @@
     "workbench-methods.cjs",
     "ui-mode.cjs",
     "export-approval.cjs",
+    "package-verification.cjs",
     "backup-actions.cjs",
     "startup-recovery.cjs",
     "startup-progress.cjs",

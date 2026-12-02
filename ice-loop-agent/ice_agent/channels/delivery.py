@@ -138,6 +138,18 @@ class DeliveryMixin:
             return name, cropped.size
 
     def verify_package(self, params: dict) -> dict:
+        return self._verify_package(params)
+
+    def verify_package_at(self, params: dict) -> dict:
+        directory = params.get('directory')
+        if not isinstance(directory, str) or '\x00' in directory:
+            raise DocumentError('请选择有效的本地图文包目录')
+        root = Path(directory)
+        if not root.is_absolute() or '..' in root.parts:
+            raise DocumentError('请选择有效的本地图文包目录')
+        return self._verify_package(params, root)
+
+    def _verify_package(self, params: dict, directory: Path | None = None) -> dict:
         from .package_verification import verify
         row = self.conn.execute(
             "SELECT destination,package_evidence_json FROM platform_deliveries"
@@ -147,7 +159,7 @@ class DeliveryMixin:
             raise DocumentError('当前工作区没有这份稿件的图文包交付记录')
         if row['package_evidence_json'] is None:
             return {'status': 'no_evidence', 'matched': 0, 'issues': []}
-        return verify(Path(row['destination']), row['package_evidence_json'])
+        return verify(directory if directory is not None else Path(row['destination']), row['package_evidence_json'])
 
     def _deliveries(self, draft_id: str) -> list[dict]:
         rows = self.conn.execute('SELECT delivery_id, draft_revision, kind, fingerprint, source_version_id, destination, created_at,'

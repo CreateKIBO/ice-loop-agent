@@ -85,6 +85,31 @@ class TestPackageVerification(Fixture):
                                     (args['delivery_id'],))
         self.assertEqual(self.verify(args)['status'], 'no_evidence')
 
+    def test_relocated_package_uses_original_evidence_and_preserves_history(self):
+        folder, args = self.export('xiaohongshu', 'bundle')
+        original = self.verify(args)
+        moved = folder.rename(self.root / 'relocated')
+        handler = ChannelsHandler(self.service)
+        selected = {**args, 'directory': str(moved), 'account_id': self.account['id']}
+
+        def verify_selected(**changes):
+            return handler.handle('channels.verify_package_at', {**selected, **changes})
+
+        self.assertEqual(verify_selected(), original)
+        self.assertEqual(self.verify(selected)['status'], 'missing_directory')
+        (moved / '标题.txt').unlink()
+        self.assertEqual(verify_selected()['issues'], [{'kind': 'missing', 'path': '标题.txt'}])
+        self.assertEqual(self.store.conn.execute(
+            'SELECT delivery_id,destination FROM platform_deliveries').fetchall()[0][:],
+            (args['delivery_id'], str(folder)))
+        for invalid in (None, '', 'relative', 1, str(moved / '..' / moved.name)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(DocumentError, '目录'):
+                verify_selected(directory=invalid)
+        with self.assertRaises(DocumentError):
+            verify_selected(draft_id='other-draft')
+        with self.assertRaises(ValueError):
+            verify_selected(account_id='other-workspace')
+
     def test_same_snapshot_in_two_folders(self):
         first, args = self.export('douyin', 'first')
         second = self.channels.export_package({**args, 'destination': str(self.root / 'second')})
@@ -113,6 +138,9 @@ class TestPackageVerification(Fixture):
         (folder / 'manifest.json').unlink()
         self.assertEqual(self.verify(old_row)['issues'], [{'kind': 'missing', 'path': 'manifest.json'}])
         self.assertEqual(self.verify(new_row)['status'], 'intact')
+        moved = folder.rename(self.root / 'archive-relocated')
+        selected = ChannelsHandler(self.service).handle('channels.verify_package_at', {**old_row, 'directory': str(moved)})
+        self.assertEqual(selected['issues'], [{'kind': 'missing', 'path': 'manifest.json'}])
         self.account = {'id': 'another-workspace'}
         with self.assertRaises(DocumentError):
             self.verify(old_row)
@@ -174,3 +202,5 @@ class TestPackageVerification(Fixture):
         folder.rename(moved)
         folder.symlink_to(moved, target_is_directory=True)
         self.assertEqual(self.verify(args)['status'], 'unsafe_directory')
+        alternate = ChannelsHandler(self.service).handle('channels.verify_package_at', {**args, 'directory': str(folder)})
+        self.assertEqual(alternate['status'], 'unsafe_directory')

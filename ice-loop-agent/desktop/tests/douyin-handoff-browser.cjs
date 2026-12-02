@@ -14,7 +14,10 @@ async function main() {
       const row = id => ({delivery_id:id,channel_id:'channel',channel_name:'测试号',kind:'export',
         fingerprint:'fingerprint-'+id,draft_revision:1,created_at:'2026-12-01T00:00Z',images:2});
       let deliveries=[row('A'),{...row('copy'),kind:'copy_text'}]; window.ops=[]; window.calls=[]; window.available=false;
-      window.ice={request:async(method,p)=>{
+      window.ice={verifyPackageFolder:async params=>{
+        window.selectedDelivery=params.delivery_id;
+        return {directory:'/offline/moved',result:{status:'different',matched:4,issues:[{kind:'changed',path:'标题.txt'}]}};
+      },request:async(method,p)=>{
         window.calls.push({method,p});
         if(method==='channels.verify_package') return window.verification;
         if(method==='channels.h5_history') return {available:window.available,operations:structuredClone(window.ops)};
@@ -27,7 +30,7 @@ async function main() {
       function render(){ root.render(<Publications draft={{platform:'douyin',draft_id:'draft', deliveries, publications:[]}} onChanged={()=>{}}/>); }
       window.exportB=()=>{deliveries=[row('B'),...deliveries];render();};render();
     `}}).outputFiles;
-  const browser=await chromium.launch({executablePath:process.env.ICE_TEST_CHROME||'/opt/google/chrome/chrome',args:['--no-sandbox']});
+  const browser=await chromium.launch({executablePath:process.env.ICE_TEST_CHROME||'/opt/google/chrome/chrome',args:['--no-sandbox','--disable-background-networking']});
   try {
     const page=await browser.newPage();
     await page.route('**/*', route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div>'}));
@@ -64,6 +67,10 @@ async function main() {
     await verifyButtons.nth(1).click();
     await page.getByText('文件与导出时一致',{exact:true}).waitFor();
     assert.equal(await page.getByText('缺失 · 图片/01-封面.png',{exact:true}).count(),0);
+    await button('选择其他目录复核').nth(1).click();
+    await page.getByText('已修改 · 标题.txt',{exact:true}).waitFor();
+    await page.getByText('所选目录 /offline/moved',{exact:false}).waitFor();
+    assert.equal(await page.evaluate(()=>window.selectedDelivery),'A');
     await check('published','平台已确认发布');
     assert.equal(await button('核对原操作').count(),0);
     // Reopen previous states, as with persisted operation history after restarting.
