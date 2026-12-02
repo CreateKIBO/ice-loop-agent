@@ -17,7 +17,7 @@ import { Thumb, ImagePicker } from "./images";
 import { NotePreview } from "./NotePreview";
 import { CompareView } from "./CompareView";
 import { AdaptPanel } from "./AdaptPanel";
-import { Publications, FieldTestPanel } from "./Records";
+import { PlatformRecords } from "./Records";
 import { CardMaker, type CardTemplate } from "./CardMaker";
 import { RulesPanel } from "./RulesPanel";
 import { SplitPanel } from "./SplitPanel";
@@ -376,8 +376,7 @@ export function DraftEditor({ draftId, revision, flush, here, onChanged, channel
       <p className="ice-doc-muted">导出包含 标题.txt、{draft.platform === "douyin" ? "作品描述.txt、图片说明.txt" : "正文.txt"}、话题.txt、发布文案.txt 与按顺序编号的图片（01-封面…）。在后台上传、预览并由你决定发表。</p>
 
       <h4 className="ice-platform-group">登记与实测</h4>
-      <Publications draft={draft} onChanged={() => { void reload(); onChanged(); }} />
-      <FieldTestPanel draft={draft} here={here} />
+      <PlatformRecords draft={draft} here={here} onChanged={() => { void reload(); onChanged(); }} />
       <div className="ice-doc-row"><span style={{ flex: 1 }} />
         <button type="button" className="ice-link-btn" onClick={() => void archive()}>归档这份平台稿</button></div>
     </div>

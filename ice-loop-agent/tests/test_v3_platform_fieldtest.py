@@ -117,6 +117,31 @@ class TestFieldTests(Fixture):
         with self.assertRaises(DocumentError):
             handler.handle('channels.field_test_create', args)
 
+    def test_resumes_paginated_delivery_outside_recent_checklists(self):
+        _, draft = self._delivered()
+        draft_id = draft['draft_id']
+        original = self.channels._deliveries(draft_id)[0]
+        args = {'draft_id': draft_id, 'delivery_id': original['delivery_id']}
+        saved = self.field.create(args)
+        self.field.save({'record_id': saved['record_id'], 'notes': '历史实测记录'})
+        for _ in range(30):
+            delivery_id = self.channels.delivery_record({**draft, 'kind': 'copy_text'})['delivery_id']
+            self.field.create({**args, 'delivery_id': delivery_id})
+
+        self.service._account = lambda: self.account
+        rpc = ChannelsHandler(self.service).handle
+        current = rpc('channels.draft_get', {'draft_id': draft_id})
+        self.assertNotIn(original['delivery_id'], {item['delivery_id'] for item in current['deliveries']})
+        self.assertNotIn(saved['record_id'], {row['record_id'] for row in self.field.list(args)})
+        first = rpc('channels.draft_deliveries', {'draft_id': draft_id})
+        older = rpc('channels.draft_deliveries', {'draft_id': draft_id, 'before': first['next_cursor']})
+        self.assertEqual(older['items'], [original])
+        resumed = rpc('channels.field_test_create', args)
+        self.assertEqual(resumed['record_id'], saved['record_id'])
+        self.assertEqual(resumed['notes'], '历史实测记录')
+        self.assertEqual(resumed['snapshot']['fingerprint'], first['items'][0]['fingerprint'])
+        self.assertEqual(self.store.conn.execute('SELECT COUNT(*) FROM platform_field_tests').fetchone()[0], 31)
+
     def test_two_platform_report_lists_reuse_and_rework(self):
         document_id, note = self._delivered()
         _, album = self._delivered('douyin', '抖音号', document_id=document_id, revision=None)

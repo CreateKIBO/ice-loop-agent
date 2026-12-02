@@ -15,7 +15,19 @@ import { useAlive } from "./shared";
 import { PackageVerification } from "./PackageVerification";
 import { HandoffPanel } from "./HandoffPanel";
 
-export function Publications({ draft, onChanged }: { draft: PlatformDraft; onChanged: () => void }) {
+export function PlatformRecords({ draft, here, onChanged }: {
+  draft: PlatformDraft; here: () => boolean; onChanged: () => void;
+}) {
+  const [requested, setRequested] = React.useState<{ delivery: PlatformDelivery }>();
+  return <>
+    <Publications draft={draft} onChanged={onChanged} onFieldTest={delivery => setRequested({ delivery })} />
+    <FieldTestPanel draft={draft} here={here} requested={requested} />
+  </>;
+}
+
+export function Publications({ draft, onChanged, onFieldTest }: {
+  draft: PlatformDraft; onChanged: () => void; onFieldTest?: (delivery: PlatformDelivery) => void;
+}) {
   const account = useCurrentAccount();
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [target, setTarget] = React.useState<RegistrationTarget | null>(null);
@@ -49,15 +61,16 @@ export function Publications({ draft, onChanged }: { draft: PlatformDraft; onCha
       <summary>交付记录</summary>
       {historyOpen && <DraftDeliveryHistory key={JSON.stringify([account, draft.draft_id])}
         account={account} draftId={draft.draft_id} latestId={deliveries[0].delivery_id}
-        onRegister={target ? undefined : setTarget} />}
+        onRegister={target ? undefined : setTarget} onFieldTest={onFieldTest} />}
     </details>}
   </section>;
 }
 
 type DeliveryPage = { items: PlatformDelivery[]; next_cursor: string | null };
 
-function DraftDeliveryHistory({ account, draftId, latestId, onRegister }: {
+function DraftDeliveryHistory({ account, draftId, latestId, onRegister, onFieldTest }: {
   account: string; draftId: string; latestId: string; onRegister?: (target: RegistrationTarget) => void;
+  onFieldTest?: (delivery: PlatformDelivery) => void;
 }) {
   const query = useInfiniteQuery({
     queryKey: ["ice", account, "channels.draft_deliveries", draftId],
@@ -82,6 +95,7 @@ function DraftDeliveryHistory({ account, draftId, latestId, onRegister }: {
       · {item.channel_name} · {item.images} 张图 · 第 {item.draft_revision} 版稿
       <span className="ice-doc-muted" title={item.fingerprint}> · 指纹 {item.fingerprint.slice(0, 8)}</span>
       <button type="button" className="ice-link-btn" disabled={!onRegister} onClick={() => onRegister?.(item)}>按这次交付登记</button>
+      {onFieldTest && <button type="button" className="ice-link-btn" onClick={() => onFieldTest(item)}>按这次交付实测</button>}
       {item.kind === "export" && <>
         <div className="ice-doc-muted" style={{ overflowWrap: "anywhere" }}>{item.destination}</div>
         <PackageVerification accountId={account} draftId={draftId} deliveryId={item.delivery_id} />
@@ -99,19 +113,39 @@ const FIELD_ENV: Array<{ key: string; label: string; placeholder: string }> = [
   { key: "phone", label: "手机", placeholder: "机型" }, { key: "app", label: "App 版本", placeholder: "小红书/抖音版本" },
 ];
 /** v3.32 后台实测记录（报告阶段 A）：交付后到创作者后台上传、预览，再逐项记下这一份包的表现与返工。 */
-export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: () => boolean }) {
+export function FieldTestPanel({ draft, here, requested }: {
+  draft: PlatformDraft; here: () => boolean; requested?: { delivery: PlatformDelivery };
+}) {
   const [open, setOpen] = React.useState(false);
   const [records, setRecords] = React.useState<FieldTest[] | null>(null);
   const [deliveryId, setDeliveryId] = React.useState("");
-  const [recordId, setRecordId] = React.useState("");
+  const [recordId, setRecordId] = React.useState<string | null>(null);
   const [loadingError, setLoadingError] = React.useState("");
+  const [startError, setStartError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [owner] = React.useState(accountStore.get);
   const alive = useAlive();
   const active = React.useCallback(() => alive.current && here() && owner === accountStore.get(), [alive, here, owner]);
   const creating = React.useRef(false);
   const writes = React.useRef(Promise.resolve());
-  const deliveries = draft.deliveries ?? [];
+  const recent = draft.deliveries ?? [];
+  const fromHistory = requested?.delivery;
+  const deliveries = fromHistory && !recent.some(item => item.delivery_id === fromHistory.delivery_id)
+    ? [fromHistory, ...recent] : recent;
+  const summary = React.useRef<HTMLElement>(null);
+  const selectedDelivery = React.useRef("");
+  function chooseDelivery(id: string) {
+    selectedDelivery.current = id;
+    setDeliveryId(id);
+    setStartError("");
+  }
+  React.useEffect(() => {
+    if (!requested || !active()) return;
+    chooseDelivery(requested.delivery.delivery_id);
+    setRecordId("");
+    setOpen(true);
+    summary.current?.focus();
+  }, [requested, active]);
   const load = React.useCallback(async () => {
     setLoadingError("");
     try {
@@ -122,7 +156,7 @@ export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: ()
   React.useEffect(() => { if (open && records === null) void load(); }, [open, records, load]);
   const create = async () => {
     if (!active() || !deliveryId || creating.current) return;
-    creating.current = true; setBusy(true);
+    creating.current = true; setBusy(true); setStartError("");
     try {
       await writes.current.catch(() => undefined);
       if (!active()) return;
@@ -131,9 +165,11 @@ export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: ()
       });
       if (active()) {
         setRecords(rows => [record, ...(rows ?? []).filter(r => r.record_id !== record.record_id)]);
-        setRecordId(record.record_id);
+        if (selectedDelivery.current === deliveryId) setRecordId(record.record_id);
       }
-    } catch (problem) { if (active()) toast.error({ title: "没有开始记录", detail: (problem as Error).message }); }
+    } catch (problem) {
+      if (active() && selectedDelivery.current === deliveryId) setStartError((problem as Error).message || "没有开始记录");
+    }
     finally { creating.current = false; if (active()) setBusy(false); }
   };
   const save = async (record: FieldTest, patch: Record<string, unknown>) => {
@@ -155,16 +191,16 @@ export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: ()
       toast.success({ title });
     } catch (problem) { if (active()) toast.error({ title: "没有复制", detail: (problem as Error).message }); }
   };
-  const selected = records?.find(r => r.record_id === recordId) ?? records?.[0];
+  const selected = recordId === null ? records?.[0] : records?.find(r => r.record_id === recordId);
 
   return <details className="ice-platform-section ice-platform-field" open={open} onToggle={event => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
-    <summary>后台实测记录</summary>
+    <summary ref={summary}>后台实测记录</summary>
     <p className="ice-doc-muted">选择实际用于后台预览的交付，记录后台和手机上的表现。没有核验的项目保持“未验”。</p>
     {loadingError ? <div role="alert">{loadingError} <Button size="sm" onClick={() => void load()}>重试读取</Button></div>
       : records === null && open ? <div className="ice-doc-center"><Spinner /></div> : null}
     {records !== null && <>
       <div className="ice-doc-row">
-        <label>本次实测交付 <select aria-label="本次实测交付" value={deliveryId} disabled={busy} onChange={event => setDeliveryId(event.target.value)}>
+        <label>本次实测交付 <select aria-label="本次实测交付" value={deliveryId} disabled={busy} onChange={event => chooseDelivery(event.target.value)}>
           <option value="">请选择交付</option>
           {deliveries.map(item => <option key={item.delivery_id} value={item.delivery_id}>
             {item.kind === "export" ? "导出图文包" : "复制正文"} · 第 {item.draft_revision} 版 · {formatTime(item.created_at)} · {item.delivery_id}
@@ -175,7 +211,9 @@ export function FieldTestPanel({ draft, here }: { draft: PlatformDraft; here: ()
         <Button size="sm" variant="ghost"
           onClick={() => void copyReport({ document_id: draft.document_id }, "已复制各平台最近实测对照")}>复制各平台最近实测对照</Button>
       </div>
-      {selected && <label>查看实测记录 <select aria-label="查看实测记录" value={selected.record_id} disabled={busy} onChange={event => setRecordId(event.target.value)}>
+      {startError && <p role="alert">{startError}</p>}
+      {records.length > 0 && <label>查看实测记录 <select aria-label="查看实测记录" value={selected?.record_id ?? ""} disabled={busy} onChange={event => setRecordId(event.target.value)}>
+        {!selected && <option value="" disabled>请选择已有记录</option>}
         {records.map(record => <option key={record.record_id} value={record.record_id}>
           {formatTime(record.created_at)} · {record.delivery_id} · {record.record_id}
         </option>)}
