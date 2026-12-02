@@ -28,13 +28,25 @@ class RulesMixin:
                                       'checked': row['checked_at'], 'scope': scope, 'builtin': spec.rules[row['rule_key']]}
         return rules
 
+    @staticmethod
+    def _override_view(row) -> dict:
+        return {'value': row['value'], 'hard': bool(row['hard']), 'note': row['note'], 'checked_at': row['checked_at']}
+
     def rules_get(self, params: dict) -> dict:
         platform = self._platform(params.get('platform'))
         channel_id = params.get('channel_id') or ''
         if channel_id:
-            self._channel(channel_id, active=False)
+            channel = self._channel(channel_id, active=False)
+            if channel['platform'] != platform:
+                raise DocumentError('所选账号不属于这个平台')
+        overrides: dict = {'all': {}, 'channel': {}}
+        rows = self.conn.execute(
+            "SELECT * FROM platform_rule_overrides WHERE account_id=? AND platform=? AND channel_id IN ('', ?)",
+            (self.account_id, platform, channel_id))
+        for row in rows:
+            overrides['channel' if row['channel_id'] else 'all'][row['rule_key']] = self._override_view(row)
         return {'platform': platform, 'channel_id': channel_id, 'rules': self.rules_for(platform, channel_id),
-                'kinds': common.RULE_KIND_LABEL}
+                'kinds': common.RULE_KIND_LABEL, 'overrides': overrides}
 
     def rules_save(self, params: dict) -> dict:
         """记录（或删除）一条后台实测值。只有作者标为“硬限制”的实测值才会阻断导出。"""
@@ -46,10 +58,17 @@ class RulesMixin:
             if channel['platform'] != platform:
                 raise DocumentError('所选账号不属于这个平台')
         key = params.get('key')
-        if key not in spec.rules or spec.rules[key]['kind'] == 'required':
+        if not isinstance(key, str) or key not in spec.rules or spec.rules[key]['kind'] == 'required':
             raise DocumentError('这项规则不能修改')
         value = params.get('value')
         with self.store.transaction():
+            if 'expected_override' in params:
+                row = self.conn.execute(
+                    'SELECT * FROM platform_rule_overrides WHERE account_id=? AND platform=? AND channel_id=? AND rule_key=?',
+                    (self.account_id, platform, channel_id, key)).fetchone()
+                current = self._override_view(row) if row else None
+                if params['expected_override'] != current:
+                    raise DocumentError('这一范围的实测值已变化，请核对最新值后再操作')
             if value is None:
                 self.conn.execute('DELETE FROM platform_rule_overrides WHERE account_id=? AND platform=? AND channel_id=? AND rule_key=?',
                                   (self.account_id, platform, channel_id, key))
