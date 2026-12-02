@@ -163,15 +163,51 @@ class TestSplitBudget(Fixture):
         self.assertEqual(len(self.rpc('drafts_list', document_id=self.doc)), 1)
         self.assertEqual(self.plan(draft), plan)
 
-        def confirm():
-            try:
-                return len(self.apply(plan)['created'])
-            except DocumentError:
-                return 0
+        self.assertIsNone(self.rpc('split_result', draft_id=plan['draft_id'], revision=plan['revision'],
+                                   plan_id=plan['plan_id']))
+        self.assertEqual(len(self.rpc('drafts_list', document_id=self.doc)), 1)
         with ThreadPoolExecutor(2) as pool:
-            calls = [pool.submit(confirm) for _ in range(2)]
-            self.assertCountEqual([call.result() for call in calls], [0, 2])
+            calls = [pool.submit(self.apply, plan) for _ in range(2)]
+            first, second = [call.result() for call in calls]
+        self.assertEqual(first['created'], second['created'])
+        self.assertCountEqual([first['replayed'], second['replayed']], [False, True])
+        self.assertEqual(len(first['created']), 2)
         self.assertEqual(len(self.rpc('drafts_list', document_id=self.doc)), 3)
+
+    def test_upgrade_from_37_and_delete_receipt_with_document(self):
+        draft = self.draft()
+        self.rule(draft, 10)
+        with self.store.transaction():
+            self.store.conn.execute('DROP TABLE platform_split_receipts')
+            self.store.conn.execute('DELETE FROM schema_migrations WHERE version=38')
+            self.store.conn.execute('PRAGMA user_version=37')
+        plan = self.plan(draft)
+        result = self.apply(plan)
+        self.assertEqual(self.apply(plan)['created'], result['created'])
+        self.docs.trash({'document_id': self.doc})
+        self.assertEqual(self.docs.delete_forever({'all_trashed': True})['deleted'], [self.doc])
+        rows = self.store.conn.execute('SELECT COUNT(*) FROM platform_split_receipts').fetchone()
+        self.assertEqual(rows[0], 0)
+
+    def test_check_returns_original_children_and_current_draft(self):
+        draft = self.draft()
+        self.rule(draft, 10)
+        plan = self.plan(draft)
+        result = self.apply(plan)
+        current = self.rpc('draft_save', draft_id=draft['draft_id'], revision=result['draft']['revision'],
+                           fields={'title': '拆篇之后修改的标题'})
+        self.rule(draft, 6)
+        args = {key: plan[key] for key in ('draft_id', 'revision', 'plan_id')}
+        recovered = self.rpc('split_result', **args)
+        self.assertTrue(recovered['replayed'])
+        self.assertEqual(recovered['created'], result['created'])
+        self.assertEqual(recovered['draft']['revision'], current['revision'])
+        self.assertEqual(recovered['draft']['title'], current['title'])
+        self.assertIsNone(self.rpc('split_result', **{**args, 'revision': current['revision']}))
+        self.assertEqual(len(self.rpc('drafts_list', document_id=self.doc)), 3)
+        self.account = {'id': 'another-workspace'}
+        with self.assertRaises(DocumentError):
+            self.rpc('split_result', **args)
 
 
 class TestPageBoundaries(unittest.TestCase):

@@ -101,6 +101,7 @@ _PRAGMA_APPLY: dict[int, Callable[[sqlite3.Connection], None]] = {
     35: lambda conn: conn.execute("PRAGMA user_version=35"),
     36: lambda conn: conn.execute("PRAGMA user_version=36"),
     37: lambda conn: conn.execute("PRAGMA user_version=37"),
+    38: lambda conn: conn.execute("PRAGMA user_version=38"),
 }
 
 

@@ -124,6 +124,7 @@ class TestPackageVerification(Fixture):
             self.store.conn.execute('DROP INDEX idx_platform_draft_request')
             self.store.conn.execute('ALTER TABLE platform_drafts DROP COLUMN creation_request_hash')
             self.store.conn.execute('ALTER TABLE platform_drafts DROP COLUMN creation_request_id')
+            self.store.conn.execute('DROP TABLE platform_split_receipts')
             self.store.conn.execute('DELETE FROM schema_migrations WHERE version>35')
             self.store.conn.execute('PRAGMA user_version=35')
         self.assertEqual(self.verify(args)['status'], 'no_evidence')

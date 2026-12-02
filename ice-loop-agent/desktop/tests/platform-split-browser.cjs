@@ -15,7 +15,8 @@ async function main() {
       accountStore.set('workspace');
       window.revision = 4;
       window.confirmed = [];
-      const draft = {draft_id: 'draft', revision: 4};
+      window.checked = [];
+      const draft = {draft_id: 'draft', revision: 4, rules_version: 'rules'};
       const plan = {draft_id: 'draft', revision: 4, plan_id: 'chosen', target: 12, limit: 7,
         overhead: 5, target_kind: 'hard', parts: [
           {index: 1, title: '连载（1/2）', total_chars: 12, excerpt: '首篇正文'},
@@ -25,13 +26,24 @@ async function main() {
         if (method === 'channels.draft_split') {
           window.confirmed.push(params);
           if (window.expired) throw new Error('分页方案已过期，请重新查看后再确认');
-          return {draft, created: ['child']};
+          window.committed = true;
+          window.setCanPreview(false);
+          throw new Error('模拟拆篇响应丢失');
+        }
+        if (method === 'channels.split_result') {
+          window.checked.push(params);
+          return window.committed ? {draft: {...draft, revision: 5}, created: ['child']} : null;
         }
         throw new Error(method);
       }};
-      createRoot(document.getElementById('root')).render(<SplitPanel draft={draft}
-        settled={async () => ({...draft, revision: window.revision})}
-        onDone={value => window.created = value.created} />);
+      function App() {
+        const [canPreview, setCanPreview] = React.useState(true);
+        window.setCanPreview = setCanPreview;
+        return <SplitPanel draft={draft} here={() => true} canPreview={canPreview}
+          settled={async () => ({...draft, revision: window.revision})}
+          onDone={value => window.created = value.created} />;
+      }
+      createRoot(document.getElementById('root')).render(<App />);
     ` },
   });
   const browser = await chromium.launch({
@@ -63,12 +75,22 @@ async function main() {
     await apply.click();
     await page.getByRole('alert').filter({hasText: '分页方案已过期'}).waitFor();
     assert.equal(await page.evaluate(() => window.created), undefined);
+    const check = button('核对这次拆篇');
+    await check.click();
+    await page.getByRole('status').filter({hasText: '暂未找到这次拆篇的回执'}).waitFor();
+    assert.equal(await page.evaluate(() => window.confirmed.length), 1);
     await page.evaluate(() => window.expired = false);
     await load.click();
     await apply.click();
+    await page.getByRole('alert').filter({hasText: '模拟拆篇响应丢失'}).waitFor();
+    assert.equal(await load.count(), 0);
+    await check.click();
     await page.waitForFunction(() => window.created?.[0] === 'child');
-    const last = await page.evaluate(() => window.confirmed.at(-1));
-    assert.deepEqual([last.draft_id, last.revision, last.plan_id], ['draft', 4, 'chosen']);
+    const {confirmed, checked} = await page.evaluate(() => ({confirmed: window.confirmed, checked: window.checked}));
+    assert.equal(confirmed.length, 2);
+    assert.deepEqual(checked, confirmed);
+    assert.deepEqual(checked[1], {account_id: 'workspace', draft_id: 'draft', revision: 4, plan_id: 'chosen'});
+    assert.equal(await check.count(), 0);
   } finally {
     await browser.close();
   }

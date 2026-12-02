@@ -62,5 +62,6 @@ module.exports = Object.freeze([
   // v3.32 平台后台实测：样稿、逐项记录与两平台对照报告
   'channels.samples_create', 'channels.field_tests', 'channels.field_test_create', 'channels.field_test_save', 'channels.field_report',
   // v3.33 规则后台实测值、原文段落、超长拆篇与图卡入库
-  'channels.rules_get', 'channels.rules_save', 'channels.source_paragraphs', 'channels.split_plan', 'channels.draft_split', 'channels.card_import',
+  'channels.rules_get', 'channels.rules_save', 'channels.source_paragraphs', 'channels.split_plan', 'channels.draft_split',
+  'channels.split_result', 'channels.card_import',
 ]);

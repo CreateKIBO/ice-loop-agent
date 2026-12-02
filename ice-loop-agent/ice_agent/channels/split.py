@@ -1,6 +1,7 @@
 """长稿拆篇。预览与事务内确认使用同一组分页与有效规则。"""
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from itertools import islice
@@ -87,9 +88,30 @@ class SplitMixin:
         plan, _ = self._split_plan(self._row(params.get('draft_id')))
         return plan
 
+    def _split_receipt(self, draft: dict, params: dict) -> list[str] | None:
+        plan_id, revision = params.get('plan_id'), params.get('revision')
+        if not isinstance(plan_id, str) or type(revision) is not int:
+            return None
+        row = self.conn.execute(
+            'SELECT base_revision, created_json FROM platform_split_receipts'
+            ' WHERE account_id=? AND draft_id=? AND plan_id=?',
+            (self.account_id, draft['draft_id'], plan_id),
+        ).fetchone()
+        return json.loads(row['created_json']) if row and row['base_revision'] == revision else None
+
+    def split_result(self, params: dict) -> dict | None:
+        draft = self._row(params.get('draft_id'))
+        created = self._split_receipt(draft, params)
+        if created is None:
+            return None
+        return {'draft': self._view(self._row(draft['draft_id'])), 'created': created, 'replayed': True}
+
     def draft_split(self, params: dict) -> dict:
         with self.store.transaction():
             draft = self._row(params.get('draft_id'))
+            receipt = self._split_receipt(draft, params)
+            if receipt is not None:
+                return {'draft': self._view(draft), 'created': receipt, 'replayed': True}
             self._check_revision(draft, params.get('revision'))
             plan, parts = self._split_plan(draft)
             if plan['blocked_reason']:
@@ -109,4 +131,9 @@ class SplitMixin:
                                             draft['source_content_hash'],
                                             {'title': row['title'], 'body': body, 'topics': draft['topics'], 'images': draft['images'],
                                              'notices': notices}, {'title': True, 'body': True, 'images': True}))
-        return {'draft': self._view(self._row(draft['draft_id'])), 'created': created}
+            self.conn.execute(
+                'INSERT INTO platform_split_receipts (account_id, document_id, draft_id, plan_id, base_revision, created_json)'
+                ' VALUES (?, ?, ?, ?, ?, ?)',
+                (self.account_id, draft['document_id'], draft['draft_id'], plan['plan_id'], draft['revision'], json.dumps(created)),
+            )
+        return {'draft': self._view(self._row(draft['draft_id'])), 'created': created, 'replayed': False}

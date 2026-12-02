@@ -353,7 +353,8 @@ class DocumentStore:
     def _delete_rows(self, document_id: str) -> None:
         """Called only after checking preservation conditions in the same write transaction."""
         key = (document_id, self.account_id)
-        for table in ('douyin_handoffs', 'platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries', 'platform_drafts',
+        for table in ('douyin_handoffs', 'platform_field_tests', 'platform_proposals', 'platform_publications', 'platform_deliveries',
+                      'platform_split_receipts', 'platform_drafts',
                       'document_proposals', 'publication_records', 'document_deliveries', 'document_import_originals',
                       'document_versions', 'document_working'):
             self.conn.execute(f'DELETE FROM {table} WHERE document_id=? AND account_id=?', key)

@@ -21,7 +21,8 @@ _ROUTES = {
     'channels.publication_register': 'publication_register', 'channels.publication_withdraw': 'publication_withdraw',
     # v3.33 规则实测值、原文段落、超长拆篇与图卡入库
     'channels.rules_get': 'rules_get', 'channels.rules_save': 'rules_save', 'channels.source_paragraphs': 'source_paragraphs',
-    'channels.split_plan': 'split_plan', 'channels.draft_split': 'draft_split', 'channels.card_import': 'card_import',
+    'channels.split_plan': 'split_plan', 'channels.draft_split': 'draft_split',
+    'channels.split_result': 'split_result', 'channels.card_import': 'card_import',
 }
 # v3.31 可选 AI 改编：只产出建议，作者逐项采纳（ice_agent/channels/adapt.py）
 _ADAPT = {'channels.adapt_start': 'start', 'channels.adapt_list': 'list', 'channels.adapt_get': 'get',
@@ -55,8 +56,9 @@ _TRIAL = {
     'channels.export_package': ('platform_export', lambda p, r: {'draft_id': p.get('draft_id', ''), 'images': int(r.get('images', 0))}),
     'channels.publication_register': ('platform_publication', lambda p, r: None if r.get('replayed') else
                                       {'platform': r['platform'], 'draft_id': r['draft_id']}),
-    'channels.draft_split': ('platform_save', lambda p, r: {'platform': r['draft']['platform'], 'draft_id': r['draft']['draft_id'],
-                                                             'fields': f"split:{len(r['created']) + 1}", 'images': False}),
+    'channels.draft_split': ('platform_save', lambda p, r: None if r.get('replayed') else
+                             {'platform': r['draft']['platform'], 'draft_id': r['draft']['draft_id'],
+                              'fields': f"split:{len(r['created']) + 1}", 'images': False}),
     'channels.adapt_start': ('platform_adapt_start', lambda p, r: {'draft_id': r['draft_id']}),
     'channels.adapt_apply': ('platform_adapt_apply', lambda p, r: {
         'draft_id': r['proposal']['draft_id'], 'accepted': len(r['proposal']['decision'].get('applied') or []),

@@ -311,3 +311,15 @@ def _platform_draft_requests(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE platform_drafts ADD COLUMN creation_request_hash TEXT")
     conn.execute("CREATE UNIQUE INDEX idx_platform_draft_request ON platform_drafts(account_id, creation_request_id)"
                  " WHERE creation_request_id IS NOT NULL")
+
+
+@migration(38, "拆篇确认回执：记录一次确认创建的子稿")
+def _platform_split_receipts(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE platform_split_receipts (
+            account_id TEXT NOT NULL, document_id TEXT NOT NULL, draft_id TEXT NOT NULL,
+            plan_id TEXT NOT NULL, base_revision INTEGER NOT NULL, created_json TEXT NOT NULL,
+            PRIMARY KEY (account_id, draft_id, plan_id)
+        )
+    """)
+    conn.execute("CREATE INDEX idx_platform_split_document ON platform_split_receipts(account_id, document_id)")
