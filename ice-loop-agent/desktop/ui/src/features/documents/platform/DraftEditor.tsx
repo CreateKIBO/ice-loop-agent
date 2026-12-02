@@ -31,10 +31,11 @@ function SaveState({ state }: { state: "saving" | "dirty" | "saved" }) {
   return <span className={"ice-platform-save is-" + state} role="status" aria-live="polite"><span aria-hidden="true" />{label}</span>;
 }
 
-export function DraftEditor({ draftId, revision, flush, here, onChanged, channel }: {
-  channel?: ChannelAccount; draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
+export function DraftEditor({ draftId, revision, flush, here, onChanged, channel, settleRef }: {
+  settleRef?: React.Ref<() => Promise<PlatformDraft>>; channel?: ChannelAccount; draftId: string; revision: () => number; flush: () => Promise<void>; here: () => boolean; onChanged: () => void;
 }) {
   const {draft, local, review, resolve, saving, error, edit, settled, reload, accept} = usePlatformDraft(draftId, here);
+  React.useImperativeHandle(settleRef, () => settled);
   const editorAlive = useAlive();
   const copyLock = React.useRef(false);
   const [busy, setBusy] = React.useState<string | null>(null);

@@ -126,23 +126,39 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
             # 以另一份平台稿为起点：沿用它的来源版本，复制标题、话题与图片顺序/说明，描述按本平台重新生成。
             if origin['document_id'] != params.get('document_id'):
                 raise DocumentError('只能以同一篇文章的平台稿为起点')
+            expected = params.get('from_draft_revision', origin['revision'])
+            if origin['state'] != 'active' or type(expected) is not int or expected != origin['revision']:
+                raise DocumentError('起点稿件已更新或归档，请刷新后再选择')
             version = self.documents.docs.version(origin['document_id'], origin['source_version_id'])
         else:
             version = self.documents._frozen_version(params)
-        derived = spec.derive(version['content'], version['title'])
-        edited: dict = {}
-        if origin is not None:
-            copied = {'title': origin['title'], 'topics': origin['topics'],
-                      'images': [{**i, 'aspect': i['aspect'] if i['aspect'] in spec.aspects else 'original'} for i in origin['images']]}
-            edited = {k: True for k, v in copied.items() if v != derived[k]}
-            derived.update(copied)
-            derived['notices'] = [n for n in derived['notices'] if n['kind'] != 'images_truncated']
-            source_label = platforms.get(origin['platform']).label
-            derived['notices'].insert(0, {'block_id': '', 'kind': 'copied',
-                                          'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})
+        same_platform = origin is not None and origin['platform'] == platform
+        if same_platform:
+            derived = {key: origin[key] for key in ('title', 'body', 'topics', 'images')}
+            derived['notices'] = [
+                {'block_id': '', 'kind': 'copied', 'message': f'完整复制自「{origin["title"] or "无标题"}」第 {origin["revision"]} 版'},
+                *(n for n in origin['notices'] if n['kind'] != 'copied'),
+            ]
+            edited = dict(origin['edited'])
+        else:
+            derived = spec.derive(version['content'], version['title'])
+            edited = {}
+            if origin is not None:
+                copied = {'title': origin['title'], 'topics': origin['topics'],
+                          'images': [{**i, 'aspect': i['aspect'] if i['aspect'] in spec.aspects else 'original'} for i in origin['images']]}
+                edited = {k: True for k, v in copied.items() if v != derived[k]}
+                derived.update(copied)
+                derived['notices'] = [n for n in derived['notices'] if n['kind'] != 'images_truncated']
+                source_label = platforms.get(origin['platform']).label
+                derived['notices'].insert(0, {'block_id': '', 'kind': 'copied',
+                                              'message': f'标题、话题与图片顺序复制自{source_label}稿「{origin["title"] or "无标题"}」；{spec.body_label}按{spec.label}重新生成'})
         derived['images'] = self._usable(derived)
         with self.store.transaction():
             self._channel(channel['channel_id'])
+            if origin is not None:
+                latest = self._row(origin['draft_id'])
+                if latest['state'] != 'active' or latest['revision'] != origin['revision']:
+                    raise DocumentError('起点稿件已更新或归档，请刷新后再选择')
             draft_id = self._insert(version['document_id'], platform, channel['channel_id'], version['version_id'],
                                     version['content_hash'], derived, edited)
         return self._view(self._row(draft_id))

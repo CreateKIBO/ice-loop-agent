@@ -21,6 +21,7 @@ async function main() {
         spec:{aspects:['original'],body_label:'正文'},source:{},counts:{title:4,body:3},
         rules:{title_max:rule,body_max:rule,images_max:rule}};
       const summary=()=>({...row,channel_state:channel.state,deliveries:2,publications:1});
+      let copied;
       window.calls=[];
       window.ice={request:async(method,p)=>{
         window.calls.push([method,p]);
@@ -37,7 +38,7 @@ async function main() {
         }
         if(method==='channels.drafts_list') {
           if(p.state==='archived') return row.state==='archived'?[summary(),{...summary(),platform:'douyin',draft_id:'other',title:'另一平台稿'}]:[];
-          return row.state==='active'?[summary()]:[];
+          return [...(row.state==='active'?[summary()]:[]),...(copied?[copied]:[])];
         }
         if(method==='channels.draft_archive') {
           if(p.restore && row.revision===2) {row.revision=3;throw Error('这份稿已在另一窗口更新');}
@@ -46,7 +47,17 @@ async function main() {
           row.revision++;
           return {state:row.state,draft_id:row.draft_id};
         }
-        if(method==='channels.draft_get') return structuredClone(row);
+        if(method==='channels.draft_get') return structuredClone(p.draft_id===copied?.draft_id?copied:row);
+        if(method==='channels.draft_save'){
+          Object.assign(row,p.fields,{revision:p.revision+1,text:p.fields.body});
+          return structuredClone(row);
+        }
+        if(method==='channels.draft_create'){
+          if(p.from_draft_revision!==row.revision) throw Error('起点稿已更新');
+          copied={...row,revision:1,draft_id:'draft-copy',channel_id:second.channel_id,channel:second,
+            channel_name:second.display_name,deliveries:[],publications:[]};
+          return structuredClone(copied);
+        }
         throw Error(method);
       }};
       createRoot(document.getElementById('root')).render(<PlatformDeliveryPanel platform="xiaohongshu" documentId="doc"
@@ -101,6 +112,19 @@ async function main() {
     await renamed.getByRole('button',{name:'恢复账号'}).click();
     await createAccount.locator('option[value="channel-first"]').waitFor({state:'attached'});
     assert.equal(await page.getByRole('button',{name:'导出图文包',exact:true}).isEnabled(),true);
+    await createAccount.selectOption('channel-other');
+    await page.getByRole('combobox',{name:'生成起点',exact:true}).selectOption('draft-original');
+    const body=page.getByRole('textbox',{name:'正文',exact:true});
+    await body.fill('复制动作会先保存这段正文');
+    await page.getByRole('button',{name:'复制所选小红书稿',exact:true}).click();
+    await page.waitForFunction(()=>window.calls.some(([m,p])=>m==='channels.draft_get'&&p.draft_id==='draft-copy'));
+    await body.waitFor();
+    assert.equal(await body.inputValue(),'复制动作会先保存这段正文');
+    const calls=await page.evaluate(()=>window.calls);
+    const creation=calls.find(([m])=>m==='channels.draft_create')[1];
+    const save=calls.find(([m])=>m==='channels.draft_save')[1];
+    assert.deepEqual([creation.channel_id,creation.from_draft_id,creation.from_draft_revision],
+      ['channel-other','draft-original',save.revision+1]);
   } finally { await browser.close(); }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

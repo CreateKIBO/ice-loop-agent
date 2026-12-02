@@ -25,8 +25,10 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const [channelId, setChannelId] = React.useState<string>("");
   const [allDrafts, setAllDrafts] = React.useState<DraftSummary[]>([]);
   const drafts = React.useMemo(() => allDrafts.filter(d => d.platform === platform), [allDrafts, platform]);
-  const others = React.useMemo(() => allDrafts.filter(d => d.platform !== platform), [allDrafts, platform]);
   const [origin, setOrigin] = React.useState("");
+  const originDraft = allDrafts.find(row => row.draft_id === origin);
+  const settleRef = React.useRef<(() => Promise<PlatformDraft>) | null>(null);
+  const createLock = React.useRef(false);
   const [draftId, setDraftId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -50,6 +52,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       if (!here() || read !== activeRead.current) return;
       const mine = rows.filter(r => r.platform === platform);
       setAccounts(list); setAllDrafts(rows);
+      setOrigin(current => rows.some(row => row.draft_id === current) ? current : "");
       const enabled = list.filter(a => a.state !== "archived");
       setChannelId(current => enabled.some(a => a.channel_id === current) ? current : enabled[0]?.channel_id ?? "");
       setDraftId(current => {
@@ -105,19 +108,30 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
     finally { if (alive.current) setBusy(null); }
   };
   const create = async () => {
-    if (!channelId || !here()) return;
+    if (!channelId || !here() || createLock.current || (origin && !originDraft)) return;
+    createLock.current = true;
     setBusy("create");
     try {
-      await flush();
+      let sourceRevision = originDraft?.revision;
+      if (originDraft?.draft_id === draftId && settleRef.current) sourceRevision = (await settleRef.current()).revision;
+      else if (!originDraft) await flush();
       if (!here()) return;
       const draft = await docRpc<PlatformDraft>("channels.draft_create", { account_id: owner.current, document_id: documentId, channel_id: channelId,
-        platform, base_revision: revision(), ...(origin ? { from_draft_id: origin } : {}) });
+        platform, base_revision: revision(), ...(originDraft ? { from_draft_id: originDraft.draft_id, from_draft_revision: sourceRevision } : {}) });
       if (!here()) return;
-      await load(); setDraftId(draft.draft_id);
+      await load(draft.draft_id);
+      if (!here()) return;
       setOrigin("");
-      toast.success({ title: `已生成${info.label}稿`, detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。可以独立改标题、换封面、调图片顺序。` });
-    } catch (problem) { if (here()) toast.error({ title: `没有生成${info.label}稿`, detail: (problem as Error).message }); }
-    finally { if (alive.current) setBusy(null); }
+      toast.success({ title: `已生成${info.label}稿`, detail: `来源：文章版本 ${formatTime(draft.source.created_at)}。` });
+    } catch (problem) {
+      if (here()) {
+        toast.error({ title: `没有生成${info.label}稿`, detail: (problem as Error).message });
+        if (originDraft) await load();
+      }
+    } finally {
+      createLock.current = false;
+      if (alive.current) setBusy(null);
+    }
   };
 
   if (error != null) return <ErrorNote error={error} onRetry={() => void load()} retryLabel="重新载入" />;
@@ -145,11 +159,13 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
         <p className="ice-doc-muted">账号别名只保存在当前公众号工作区，用来区分你的多个{info.label}号，每个别名在内嵌网页里各自登录；应用不核验平台账号。</p>
       </section>
       <div className="ice-doc-row">
-        <Button size="sm" variant={drafts.length ? "secondary" : "primary"} loading={busy === "create"} disabled={!channel}
-                title={channel ? "" : "请先添加一个账号别名"} onClick={() => void create()}>{origin ? `以所选稿为起点生成${info.label}稿` : `从当前文章生成${info.label}稿`}</Button>
-        {others.length > 0 && <select value={origin} onChange={event => setOrigin(event.target.value)} aria-label="生成起点">
+        <Button size="sm" variant={drafts.length ? "secondary" : "primary"} loading={busy === "create"} disabled={!channel || busy === "create"}
+                title={channel ? "" : "请先添加一个账号别名"} onClick={() => void create()}>{originDraft?.platform === platform ? `复制所选${info.label}稿` : originDraft ? `以所选稿为起点生成${info.label}稿` : `从当前文章生成${info.label}稿`}</Button>
+        {allDrafts.length > 0 && <select disabled={busy === "create"} value={origin} onChange={event => setOrigin(event.target.value)} aria-label="生成起点">
           <option value="">起点：当前文章</option>
-          {others.map(d => <option key={d.draft_id} value={d.draft_id}>起点：{PLATFORM_INFO[d.platform]?.label ?? d.platform}稿「{d.title || "无标题"}」</option>)}
+          {allDrafts.map(d => <option key={d.draft_id} value={d.draft_id}>
+            {d.platform === platform ? "完整复制" : "跨平台改编"} · {PLATFORM_INFO[d.platform].label}稿「{d.title || "无标题"}」 · {d.channel_name}（{shortId(d.channel_id)}）
+          </option>)}
         </select>}
         {drafts.length > 1 && <select value={draftId ?? ""} onChange={event => setDraftId(event.target.value)} aria-label="选择平台稿">
           {drafts.map(d => <option key={d.draft_id} value={d.draft_id}>{(d.title || "无标题")} · {d.channel_name} · {formatTime(d.updated_at)}
@@ -157,7 +173,8 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
         </select>}
       </div>
       {!drafts.length && <p className="ice-doc-muted">{info.intro}</p>}
-      {origin && <p className="ice-doc-muted">以另一平台稿为起点：沿用它的来源版本，复制标题、话题、图片顺序与说明，{info.bodyLabel}按{info.label}重新生成。</p>}
+      {originDraft?.platform === platform && <p className="ice-doc-muted">复制所选稿的文案和图片设置到目标账号。新稿可以独立编辑。</p>}
+      {originDraft && originDraft.platform !== platform && <p className="ice-doc-muted">以另一平台稿为起点：沿用它的来源版本，复制标题、话题、图片顺序与说明，{info.bodyLabel}按{info.label}重新生成。</p>}
       <details className="ice-platform-section" onToggle={event => setArchiveOpen(event.currentTarget.open)}>
         <summary>已归档平台稿</summary>
         {archiveOpen && <>
@@ -173,7 +190,7 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
           </li>)}</ol>}
         </>}
       </details>
-      {draftId && <DraftEditor key={draftId} draftId={draftId} revision={revision} flush={flush}
+      {draftId && <DraftEditor key={draftId} draftId={draftId} settleRef={settleRef} revision={revision} flush={flush}
                                channel={allAccounts.find(a => a.channel_id === drafts.find(d => d.draft_id === draftId)?.channel_id)}
                                here={here} onChanged={() => { void load(); if (archiveOpen) void loadArchived(); }} />}
     </div>
