@@ -21,6 +21,8 @@ class DeliveryMixin:
     def _frozen(self, params: dict) -> tuple[dict, dict, list[dict], dict, str]:
         """按预览时的修订号与指纹重建快照；不一致就拒绝（导出 = 所见）。"""
         draft = self._row(params.get('draft_id'))
+        if draft['state'] != 'active':
+            raise DocumentError('平台稿已归档，请先恢复后再交付')
         if params.get('revision') != draft['revision']:
             raise DocumentError('平台稿已更新，请等待保存完成并刷新预览后再交付')
         channel = self._channel(draft['channel_id'])

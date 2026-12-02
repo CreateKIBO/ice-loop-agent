@@ -28,9 +28,15 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
   const [draftId, setDraftId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [archived, setArchived] = React.useState<DraftSummary[] | null>(null);
+  const [archiveOpen, setArchiveOpen] = React.useState(false);
+  const [archiveError, setArchiveError] = React.useState("");
+  const [restoring, setRestoring] = React.useState<string | null>(null);
+  const restoreLock = React.useRef(false);
+  const archiveRead = React.useRef(0);
   const [alias, setAlias] = React.useState<string | null>(null);
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (preferred?: string) => {
     setError(null);
     try {
       const [list, rows] = await Promise.all([
@@ -40,10 +46,45 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       const mine = rows.filter(r => r.platform === platform);
       setAccounts(list); setAllDrafts(rows);
       setChannelId(current => list.some(a => a.channel_id === current) ? current : list[0]?.channel_id ?? "");
-      setDraftId(current => current && mine.some(r => r.draft_id === current) ? current : mine[0]?.draft_id ?? null);
+      setDraftId(current => {
+        const next = preferred ?? current;
+        return mine.some(r => r.draft_id === next) ? next : mine[0]?.draft_id ?? null;
+      });
     } catch (problem) { if (here()) setError(problem); }
   }, [documentId, here, platform]);
   React.useEffect(() => { void load(); }, [load]);
+
+  const loadArchived = React.useCallback(async () => {
+    const read = ++archiveRead.current;
+    setArchiveError("");
+    try {
+      const rows = await docRpc<DraftSummary[]>("channels.drafts_list", {
+        account_id: owner.current, document_id: documentId, state: "archived",
+      });
+      if (here() && read === archiveRead.current) setArchived(rows.filter(row => row.platform === platform));
+    } catch (problem) { if (here() && read === archiveRead.current) setArchiveError((problem as Error).message); }
+  }, [documentId, here, platform]);
+
+  React.useEffect(() => { if (archiveOpen) void loadArchived(); }, [archiveOpen, loadArchived]);
+  const restore = async (row: DraftSummary) => {
+    if (!here() || restoreLock.current) return;
+    restoreLock.current = true; setRestoring(row.draft_id); setArchiveError("");
+    try {
+      await docRpc("channels.draft_archive", {
+        account_id: owner.current, draft_id: row.draft_id, revision: row.revision, restore: true,
+      });
+      if (!here()) return;
+      archiveRead.current++;
+      setArchived(rows => rows?.filter(item => item.draft_id !== row.draft_id) ?? null);
+      await load(row.draft_id);
+    } catch (problem) {
+      await loadArchived();
+      if (here()) setArchiveError((problem as Error).message);
+    } finally {
+      restoreLock.current = false;
+      if (here()) setRestoring(null);
+    }
+  };
 
   const addAlias = async () => {
     const name = (alias ?? "").trim();
@@ -108,8 +149,23 @@ export function PlatformDeliveryPanel({ platform, documentId, revision, flush }:
       </div>
       {!drafts.length && <p className="ice-doc-muted">{info.intro}</p>}
       {origin && <p className="ice-doc-muted">以另一平台稿为起点：沿用它的来源版本，复制标题、话题、图片顺序与说明，{info.bodyLabel}按{info.label}重新生成。</p>}
+      <details className="ice-platform-section" onToggle={event => setArchiveOpen(event.currentTarget.open)}>
+        <summary>已归档平台稿</summary>
+        {archiveOpen && <>
+          {archiveError && <div role="alert"><span>{archiveError}</span> <Button size="sm" onClick={() => void loadArchived()}>刷新归档清单</Button></div>}
+          {!archived && !archiveError && <p role="status">正在读取归档…</p>}
+          {archived?.length === 0 && <p className="ice-doc-muted">没有已归档的{info.label}稿。</p>}
+          {Boolean(archived?.length) && <ol>{archived?.map(row => <li key={row.draft_id}>
+            <div className="ice-doc-row">
+              <span>{row.title || "无标题"} · {row.channel_name}（{shortId(row.channel_id)}） · 第 {row.revision} 版 · {formatTime(row.updated_at)}</span>
+              <Button size="sm" loading={restoring === row.draft_id} disabled={restoring !== null} onClick={() => void restore(row)}>恢复这份稿</Button>
+            </div>
+            <p className="ice-doc-muted">交付 {row.deliveries} 次 · 作者登记 {row.publications} 条{row.channel_state === "archived" && " · 账号已停用"}</p>
+          </li>)}</ol>}
+        </>}
+      </details>
       {draftId && <DraftEditor key={draftId} draftId={draftId} revision={revision} flush={flush}
-                               here={here} onChanged={() => void load()} />}
+                               here={here} onChanged={() => { void load(); if (archiveOpen) void loadArchived(); }} />}
     </div>
   );
 }

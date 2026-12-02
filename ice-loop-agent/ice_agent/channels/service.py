@@ -101,14 +101,17 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
     def drafts_list(self, params: dict) -> list[dict]:
         document_id = self.documents._id(params)
         self.documents.docs._row(document_id)
+        state = params.get('state', 'active')
+        if state not in ('active', 'archived'):
+            raise DocumentError('稿件状态无效')
         rows = self.conn.execute(
             "SELECT d.draft_id, d.platform, d.channel_id, d.title, d.revision, d.source_version_id, d.updated_at, d.created_at,"
             " c.display_name AS channel_name, c.state AS channel_state,"
             " (SELECT COUNT(*) FROM platform_deliveries x WHERE x.draft_id=d.draft_id AND x.account_id=d.account_id) AS deliveries,"
             " (SELECT COUNT(*) FROM platform_publications p WHERE p.draft_id=d.draft_id AND p.account_id=d.account_id AND p.state='active') AS publications"
             " FROM platform_drafts d JOIN channel_accounts c ON c.channel_id=d.channel_id AND c.account_id=d.account_id"
-            " WHERE d.account_id=? AND d.document_id=? AND d.state='active' ORDER BY d.updated_at DESC, d.rowid DESC",
-            (self.account_id, document_id)).fetchall()
+            " WHERE d.account_id=? AND d.document_id=? AND d.state=? ORDER BY d.updated_at DESC, d.rowid DESC",
+            (self.account_id, document_id, state)).fetchall()
         return [dict(r) for r in rows]
 
     def draft_create(self, params: dict) -> dict:
@@ -243,8 +246,12 @@ class ChannelService(AccountsMixin, RulesMixin, SplitMixin, DeliveryMixin, Sourc
         with self.store.transaction():
             draft = self._row(params.get('draft_id'))
             self._check_revision(draft, params.get('revision'))
-            self._write(draft['draft_id'], {'state': 'active' if params.get('restore') else 'archived'})
-        return {'draft_id': draft['draft_id'], 'state': self._row(draft['draft_id'])['state']}
+            state = 'active' if params.get('restore') else 'archived'
+            if state != draft['state']:
+                if state == 'active' and self._active_draft_count(draft['document_id']) >= common.MAX_ACTIVE_DRAFTS:
+                    raise DocumentError(f'一篇文章最多保留 {common.MAX_ACTIVE_DRAFTS} 份平台稿，请先归档一份再恢复')
+                self._write(draft['draft_id'], {'state': state})
+            return {'draft_id': draft['draft_id'], 'state': state}
 
     # ------------------------------------------------ 图片预览与可选素材
     def images(self, params: dict) -> list[dict]:
